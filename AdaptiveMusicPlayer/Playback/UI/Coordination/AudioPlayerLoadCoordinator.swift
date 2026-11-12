@@ -156,6 +156,13 @@ final class AudioPlayerLoadCoordinator {
                 tracks += try await self.scanFolderOffMainActor(folderAccess.folderURL)
             }
             tracks += looseFiles.filter { self.isPlayableWithTransientScope($0) }
+            // Overlapping drops (a folder plus a file or subfolder inside it)
+            // would list a track twice. Keep the original URLs: they carry
+            // the drop's sandbox access. Keyed like the sort below, without
+            // resolving symlinks: linked entries stay distinct tracks and
+            // no filesystem I/O runs on the main actor.
+            var seenPaths = Set<String>()
+            tracks = tracks.filter { seenPaths.insert($0.standardizedFileURL.path).inserted }
             tracks.sort(by: AudioPlaylistFolderScanner.sortByFullPath)
 
             try self.ensureLoadRemainsCurrent(run)

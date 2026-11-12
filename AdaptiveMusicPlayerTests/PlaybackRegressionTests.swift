@@ -180,7 +180,7 @@ struct PlaybackRegressionTests {
     }
 
     @Test("The player leaves the switching banner after hardware refuses a rate")
-    func refusedSampleRateShowsResamplingAfterStartup() async {
+    func refusedSampleRateShowsResamplingAfterStartup() async throws {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
                 loadFileOperation: StubLoadFileOperation(sampleRate: 96_000),
@@ -200,6 +200,8 @@ struct PlaybackRegressionTests {
         await player.waitForCurrentLoad()
         player.send(.togglePlayPause)
         await player.waitForCurrentLoad()
+        // `.playing` arrives via the engine's event stream, after startup returns.
+        try await waitUntil { player.contentViewState.isPlaying }
 
         #expect(player.contentViewState.isPlaying)
         #expect(player.sampleRateBannerPresentation.title == "Resampling")
@@ -228,6 +230,8 @@ struct PlaybackRegressionTests {
 
         controller.send(.selectPlaylistTrack(index: finalIndex))
         await controller.waitForCurrentActivity()
+        // `.playing` arrives via the engine's event stream, after startup returns.
+        try await waitUntil { state.isPlaying }
 
         #expect(state.currentTrackURL == tracks[finalIndex])
         #expect(state.isPlaying)

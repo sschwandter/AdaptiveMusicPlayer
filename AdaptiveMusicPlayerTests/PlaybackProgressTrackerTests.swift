@@ -13,11 +13,13 @@ struct PlaybackProgressTrackerTests {
     @MainActor
     private final class ProgressEventCollector {
         private(set) var didFinish = false
+        private(set) var didFail = false
 
         func consume(_ stream: AsyncStream<ProgressEvent>) -> Task<Void, Never> {
             Task { @MainActor in
                 for await event in stream {
                     if case .finished = event { didFinish = true }
+                    if case .failed = event { didFail = true }
                 }
             }
         }
@@ -64,8 +66,8 @@ struct PlaybackProgressTrackerTests {
         consumer.cancel()
     }
 
-    @Test("Ignoring unsuccessful finish callbacks")
-    func ignoresUnsuccessfulFinishCallbacks() async throws {
+    @Test("An unsuccessful finish ends the stream as failed, not finished")
+    func unsuccessfulFinishFailsStream() async throws {
         let tracker = PlaybackProgressTracker()
         let player = try StubAudioPlayer()
         let collector = ProgressEventCollector()
@@ -75,15 +77,11 @@ struct PlaybackProgressTrackerTests {
         )
         try await Task.sleep(for: .milliseconds(20))
 
-        // An unsuccessful finish must not end the stream.
+        // AVAudioPlayer never follows a decode-error finish with a successful one.
         tracker.audioPlayerDidFinishPlaying(player, successfully: false)
-        try await Task.sleep(for: .milliseconds(20))
+        try await waitUntil { collector.didFail }
+        #expect(collector.didFail)
         #expect(collector.didFinish == false)
-
-        // A successful finish does.
-        tracker.audioPlayerDidFinishPlaying(player, successfully: true)
-        try await waitUntil { collector.didFinish }
-        #expect(collector.didFinish)
 
         consumer.cancel()
     }

@@ -421,6 +421,12 @@ final class AudioPlayerSessionController {
 
                 case .finished:
                     await self.handlePlaybackFinished()
+
+                case .failed:
+                    // Stop rather than auto-advance: skipping silently would
+                    // hide a corrupt file or a lost output device.
+                    self.stop()
+                    self.showError(.playbackFailed)
                 }
             }
         }

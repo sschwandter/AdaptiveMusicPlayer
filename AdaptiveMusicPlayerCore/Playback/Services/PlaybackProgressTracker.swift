@@ -25,7 +25,7 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
     // MARK: - Properties
 
-    private var onPlaybackFinished: (() -> Void)?
+    private var onPlaybackFinished: ((ProgressEvent) -> Void)?
     private weak var trackedPlayer: AVAudioPlayer?
     private var trackedPlayerID: ObjectIdentifier?
 
@@ -73,10 +73,10 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         // Track if we've already finished to avoid duplicate events
         var hasFinished = false
 
-        onPlaybackFinished = {
+        onPlaybackFinished = { event in
             guard !hasFinished else { return }
             hasFinished = true
-            continuation.yield(.finished)
+            continuation.yield(event)
             continuation.finish()
         }
 
@@ -108,12 +108,23 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
     // MARK: - AVAudioPlayerDelegate
 
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        endStream(for: player, with: flag ? .finished : .failed)
+    }
+
+    public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        endStream(for: player, with: .failed)
+    }
+
+    /// An unsuccessful finish is never followed by a successful one, so it
+    /// must end the stream too — as `.failed`, so it is not mistaken for a
+    /// natural end of track.
+    private nonisolated func endStream(for player: AVAudioPlayer, with event: ProgressEvent) {
         let finishedPlayerID = ObjectIdentifier(player)
 
         // Delegate is called on arbitrary thread, dispatch to main actor
         Task { @MainActor in
-            guard flag, finishedPlayerID == trackedPlayerID else { return }
-            onPlaybackFinished?()
+            guard finishedPlayerID == trackedPlayerID else { return }
+            onPlaybackFinished?(event)
         }
     }
 }

@@ -179,6 +179,37 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.isPlaying == false)
     }
 
+    @Test("Failed playback stops with an error instead of finishing or advancing")
+    func playbackFailureStopsWithError() async throws {
+        let progressTracker = RecordingPlaybackProgressTracker()
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(
+                loadFileOperation: StubLoadFileOperation(sampleRate: 44_100),
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
+            progressTracker: progressTracker,
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider()
+        )
+
+        player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        player.send(.togglePlayPause)
+        try await waitUntil(timeout: .milliseconds(500)) {
+            player.contentViewState.isPlaying && progressTracker.streamContinuation != nil
+        }
+
+        progressTracker.streamContinuation?.yield(.failed)
+        try await waitUntil(timeout: .milliseconds(250)) {
+            !player.contentViewState.isPlaying
+        }
+
+        #expect(player.contentViewState.isPlaying == false)
+        #expect(player.contentViewState.currentTime == 0)
+        #expect(player.sampleRateBannerPresentation.helpText == PlaybackError.playbackFailed.localizedDescription)
+    }
+
     @Test("Stop functionality")
     func stopFunctionality() async throws {
         let player = AudioPlayer(

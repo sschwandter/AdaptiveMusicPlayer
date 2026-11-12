@@ -5,6 +5,7 @@ import Foundation
 public enum ProgressEvent: Sendable {
     case progress(Double)  // Current playback time
     case finished          // Playback reached end
+    case failed            // Playback aborted (decode error or unsuccessful finish)
 }
 
 /// Events emitted by the engine to notify observers of internal changes

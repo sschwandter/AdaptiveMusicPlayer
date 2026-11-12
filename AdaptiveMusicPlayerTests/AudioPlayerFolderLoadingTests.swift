@@ -105,6 +105,35 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.isPlaying == true)
     }
 
+    @Test("Dropping a folder together with a file and subfolder inside it lists each track once")
+    func overlappingDroppedItemsAreDeduplicated() async throws {
+        let rootFolder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(rootFolder) }
+
+        let album = rootFolder.appending(path: "album")
+        let first = album.appending(path: "01-first.wav")
+        try TemporaryFolder.writeWaveFile(at: first)
+        try TemporaryFolder.writeWaveFile(at: album.appending(path: "02-second.wav"))
+        let disc2 = album.appending(path: "disc2")
+        try TemporaryFolder.writeWaveFile(at: disc2.appending(path: "03-third.wav"))
+
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider()
+         )
+
+        player.send(.loadDroppedItems(urls: [album, first, disc2]))
+        await player.waitForCurrentLoad()
+
+        #expect(player.contentViewState.playlist.tracks.map(\.title)
+            == ["01-first.wav", "02-second.wav", "03-third.wav"])
+        #expect(player.contentViewState.playlistTrackPosition == "1 of 3")
+    }
+
     @Test("Dropping only non-audio files shows an error instead of loading")
     func droppedNonAudioItemsShowError() async throws {
         let rootFolder = try TemporaryFolder.make()

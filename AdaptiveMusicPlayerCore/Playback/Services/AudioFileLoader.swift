@@ -42,7 +42,9 @@ public final class SecurityScopedFileLoader: AudioFileLoading {
             }
         }
 
-        // Load file data into memory
+        // Read fully rather than map: a mapped file that is truncated or
+        // rewritten during playback crashes (SIGBUS) or decodes garbage, and
+        // mapping moves disk I/O from this background load onto the main actor.
         let data: Data
         do {
             data = try Data(contentsOf: url)
