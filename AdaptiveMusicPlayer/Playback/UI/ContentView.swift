@@ -58,7 +58,7 @@ struct ContentView: View {
         .onAppear {
             sliderPosition = player.contentViewState.currentTime
         }
-        .focusedSceneValue(\.playbackCommandActions, playbackCommandActions(for: viewState))
+        .focusedSceneValue(\.playbackCommandActions, playbackCommandActions)
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: allowedImportContentTypes,
@@ -133,6 +133,11 @@ struct ContentView: View {
                                 Text(currentTrackTitle)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
+                                    .contextMenu {
+                                        Button("Show in Finder") {
+                                            player.send(.revealCurrentTrackInFinder)
+                                        }
+                                    }
                             } else {
                                 Text("Choose an audio file or folder to begin")
                                     .foregroundStyle(secondaryTextColor)
@@ -404,40 +409,10 @@ struct ContentView: View {
         viewState.isSeeking ? sliderPosition : viewState.currentTime
     }
 
-    private func playbackCommandActions(for viewState: ContentViewState) -> PlaybackCommandActions {
+    private var playbackCommandActions: PlaybackCommandActions {
         PlaybackCommandActions(
             openFilePicker: { presentImporter(for: .file) },
-            openFolderPicker: { presentImporter(for: .folder) },
-            togglePlayPause: {
-                guard player.contentViewState.transport.canPlayPause else { return }
-                player.send(.togglePlayPause)
-            },
-            stopPlayback: {
-                guard player.contentViewState.transport.canStop else { return }
-                player.send(.stop)
-            },
-            skipForward: {
-                guard player.contentViewState.transport.canSkip else { return }
-                player.send(.skipForward)
-            },
-            skipBackward: {
-                guard player.contentViewState.transport.canSkip else { return }
-                player.send(.skipBackward)
-            },
-            playNextTrack: {
-                guard player.contentViewState.transport.canPlayNextTrack else { return }
-                player.send(.navigatePlaylist(next: true, autoplay: true))
-            },
-            playPreviousTrack: {
-                guard player.contentViewState.transport.canPlayPreviousTrack else { return }
-                player.send(.navigatePlaylist(next: false, autoplay: true))
-            },
-            canTogglePlayPause: viewState.transport.canPlayPause,
-            canStopPlayback: viewState.transport.canStop,
-            canSkipForward: viewState.transport.canSkip,
-            canSkipBackward: viewState.transport.canSkip,
-            canPlayNextTrack: viewState.transport.canPlayNextTrack,
-            canPlayPreviousTrack: viewState.transport.canPlayPreviousTrack
+            openFolderPicker: { presentImporter(for: .folder) }
         )
     }
 
@@ -580,6 +555,7 @@ struct ContentView: View {
     }
 
     private func presentImporter(for target: ImportTarget) {
+        guard !showingImporter else { return }
         activeImportTarget = target
         showingImporter = true
     }

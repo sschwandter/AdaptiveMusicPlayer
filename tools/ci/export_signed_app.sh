@@ -1,7 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-cat > ExportOptions.plist <<EOF
+TEMP_DIR="${RUNNER_TEMP:-/tmp}"
+EXPORT_OPTIONS_PATH="$TEMP_DIR/ExportOptions.plist"
+
+cleanup() {
+  rm -f "$EXPORT_OPTIONS_PATH"
+}
+trap cleanup EXIT
+
+cat > "$EXPORT_OPTIONS_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -21,5 +29,5 @@ EOF
 xcodebuild \
   -exportArchive \
   -archivePath "$ARCHIVE_PATH" \
-  -exportOptionsPlist ExportOptions.plist \
+  -exportOptionsPlist "$EXPORT_OPTIONS_PATH" \
   -exportPath "$EXPORT_PATH"

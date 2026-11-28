@@ -13,11 +13,10 @@ def main() -> int:
                 "xcrun",
                 "xcresulttool",
                 "get",
-                "--legacy",
+                "test-results",
+                "summary",
                 "--path",
                 bundle_path,
-                "--format",
-                "json",
             ],
             text=True,
         )
@@ -28,34 +27,33 @@ def main() -> int:
         return 0
 
     data = json.loads(raw)
-    metrics = data.get("metrics", {})
-    total = metrics.get("testsCount", {}).get("_value", "0")
-    failed = metrics.get("testsFailedCount", {}).get("_value", "0")
+    total = data.get("totalTestCount", 0)
+    passed = data.get("passedTests", 0)
+    failed = data.get("failedTests", 0)
+    skipped = data.get("skippedTests", 0)
 
     print("## Test Results")
     print("")
     print(f"- Total tests: {total}")
+    print(f"- Passed tests: {passed}")
     print(f"- Failed tests: {failed}")
+    if skipped:
+        print(f"- Skipped tests: {skipped}")
     print("")
 
-    actions = data.get("actions", {}).get("_values", [])
-    failure_summaries = []
-    for action in actions:
-        issues = action.get("actionResult", {}).get("issues", {})
-        failure_summaries.extend(
-            issues.get("testFailureSummaries", {}).get("_values", [])
-        )
-
-    if not failure_summaries:
+    failures = data.get("testFailures", [])
+    if not failures:
         print("All tests passed.")
         return 0
 
     print("### Failures")
     print("")
-    for failure in failure_summaries:
-        test_name = failure.get("testCaseName", {}).get("_value", "Unknown test")
-        message = failure.get("message", {}).get("_value", "No message")
-        print(f"- `{test_name}`")
+    for failure in failures:
+        test_name = failure.get("testName", "Unknown test")
+        target_name = failure.get("targetName", "")
+        label = f"{target_name}/{test_name}" if target_name else test_name
+        message = failure.get("failureText", "No message")
+        print(f"- `{label}`")
         print(f"  {message}")
 
     return 0

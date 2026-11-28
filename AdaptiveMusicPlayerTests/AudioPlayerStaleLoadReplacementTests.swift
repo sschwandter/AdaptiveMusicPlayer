@@ -438,6 +438,48 @@ struct AudioPlayerStaleLoadReplacementTests {
         #expect(stateStore.currentAudioInfo != nil)
     }
 
+    @Test("Command capabilities update on load and stay quiet during 10 Hz progress ticks")
+    func commandCapabilitiesDoNotInvalidateOnProgressUpdates() async throws {
+        let trackURL = URL(fileURLWithPath: "/tmp/single.wav")
+        let progressTracker = RecordingPlaybackProgressTracker()
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
+            progressTracker: progressTracker,
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+        )
+
+        #expect(player.commandCapabilities.canTogglePlayPause == false)
+        #expect(player.commandCapabilities.canRevealCurrentTrackInFinder == false)
+
+        player.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+
+        #expect(player.commandCapabilities.canTogglePlayPause == true)
+        #expect(player.commandCapabilities.canRevealCurrentTrackInFinder == true)
+
+        player.send(.togglePlayPause)
+        await player.waitForCurrentLoad()
+        try await waitUntil { progressTracker.streamContinuation != nil }
+
+        let didInvalidateCapabilities = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = player.commandCapabilities
+        } onChange: {
+            didInvalidateCapabilities.withLock { $0 = true }
+        }
+
+        progressTracker.streamContinuation?.yield(.progress(0.25))
+        try await waitUntil { player.contentViewState.currentTime == 0.25 }
+
+        #expect(didInvalidateCapabilities.withLock { $0 } == false)
+        player.send(.stop)
+    }
+
     private static let defaultDeviceInfo = AudioDeviceInfo(
         name: "Test Device",
         currentSampleRate: 44_100,

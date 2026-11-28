@@ -1,66 +1,87 @@
 import AdaptiveMusicPlayerCore
 import SwiftUI
 
-/// Menu commands for playback control
-/// Provides keyboard shortcuts and menu items for the focused player window
+/// Menu commands for file opening and playback control.
+///
+/// File pickers require the player window and therefore use `@FocusedValue`.
+/// Playback commands read `player.commandCapabilities` (which updates only when
+/// command availability changes, never on 10 Hz progress ticks) so controls stay
+/// active even when the window is closed while audio keeps playing.
 struct PlaybackCommands: Commands {
-    @FocusedValue(\.playbackCommandActions) private var actions
+    let player: AudioPlayer
+    @FocusedValue(\.playbackCommandActions) private var windowActions
 
     var body: some Commands {
+        let capabilities = player.commandCapabilities
+
         CommandGroup(after: .newItem) {
             Button("Open Audio File...") {
-                actions?.openFilePicker()
+                windowActions?.openFilePicker()
             }
             .keyboardShortcut("o", modifiers: .command)
-            .disabled(actions == nil)
+            .disabled(windowActions == nil)
 
             Button("Open Folder...") {
-                actions?.openFolderPicker()
+                windowActions?.openFolderPicker()
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
-            .disabled(actions == nil)
+            .disabled(windowActions == nil)
+
+            Divider()
+
+            Button("Show in Finder") {
+                player.send(.revealCurrentTrackInFinder)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(!capabilities.canRevealCurrentTrackInFinder)
         }
 
-        CommandGroup(replacing: .textEditing) {
+        CommandMenu("Playback") {
             Button("Play/Pause") {
-                actions?.togglePlayPause()
+                guard player.commandCapabilities.canTogglePlayPause else { return }
+                player.send(.togglePlayPause)
             }
             .keyboardShortcut(.space, modifiers: [])
-            .disabled(actions?.canTogglePlayPause != true)
+            .disabled(!capabilities.canTogglePlayPause)
 
             Button("Stop") {
-                actions?.stopPlayback()
+                guard player.commandCapabilities.canStopPlayback else { return }
+                player.send(.stop)
             }
             .keyboardShortcut(".", modifiers: .command)
-            .disabled(actions?.canStopPlayback != true)
+            .disabled(!capabilities.canStopPlayback)
 
             Divider()
 
             Button("Skip Backward") {
-                actions?.skipBackward()
+                guard player.commandCapabilities.canSkipBackward else { return }
+                player.send(.skipBackward)
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(actions?.canSkipBackward != true)
+            .disabled(!capabilities.canSkipBackward)
 
             Button("Skip Forward") {
-                actions?.skipForward()
+                guard player.commandCapabilities.canSkipForward else { return }
+                player.send(.skipForward)
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(actions?.canSkipForward != true)
+            .disabled(!capabilities.canSkipForward)
 
             Divider()
 
             Button("Previous Track") {
-                actions?.playPreviousTrack()
+                guard player.commandCapabilities.canPlayPreviousTrack else { return }
+                player.send(.navigatePlaylist(next: false, autoplay: true))
             }
             .keyboardShortcut(.leftArrow, modifiers: .command)
-            .disabled(actions?.canPlayPreviousTrack != true)
+            .disabled(!capabilities.canPlayPreviousTrack)
 
             Button("Next Track") {
-                actions?.playNextTrack()
+                guard player.commandCapabilities.canPlayNextTrack else { return }
+                player.send(.navigatePlaylist(next: true, autoplay: true))
             }
             .keyboardShortcut(.rightArrow, modifiers: .command)
-            .disabled(actions?.canPlayNextTrack != true)
+            .disabled(!capabilities.canPlayNextTrack)
         }
     }
 }

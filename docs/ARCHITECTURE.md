@@ -152,9 +152,7 @@ App-level playback rules and state live solely in `AudioPlayerSessionController`
 
 ## Command Flow
 
-Keyboard shortcuts and menu commands are defined at the app layer and routed through SwiftUI focused values. The active `ContentView` publishes a `PlaybackCommandActions` value, `PlaybackCommands` reads that focused value, and the selected action calls into `AudioPlayer`, which then sends a command to `AudioPlayerSessionController`.
-
-This keeps command routing window-scoped instead of broadcasting process-wide actions.
+Keyboard shortcuts and menu commands are defined at the app layer in `PlaybackCommands`. Window-scoped file/folder pickers (`Open Audio File...`, `Open Folder...`) use SwiftUI focused values (`PlaybackCommandActions`) published by the active `ContentView`. Playback commands live in a dedicated `Playback` menu (plus `Show in Finder` under `File`) and bind directly to the app-owned `AudioPlayer` through `AudioPlayerStateStore.commandCapabilities` — a separate Equatable `@Observable` slice that only updates when command availability changes, keeping controls usable when the player window is closed without triggering 10 Hz menu rebuilds during playback.
 
 ## Two-Phase Prepare -> Atomic Commit Flow
 

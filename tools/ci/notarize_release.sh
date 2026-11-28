@@ -1,9 +1,16 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
 
-API_KEY_PATH="AuthKey_${APPLE_KEY_ID}.p8"
+TEMP_DIR="${RUNNER_TEMP:-/tmp}"
+API_KEY_PATH="$TEMP_DIR/AuthKey_${APPLE_KEY_ID}.p8"
 
-echo "$APPLE_API_KEY_BASE64" | base64 --decode > "$API_KEY_PATH"
+cleanup() {
+  rm -f "$API_KEY_PATH"
+}
+trap cleanup EXIT
+
+printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$API_KEY_PATH"
 xcrun notarytool submit "$RELEASE_ZIP" \
   --key "$API_KEY_PATH" \
   --key-id "$APPLE_KEY_ID" \

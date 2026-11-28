@@ -2,10 +2,40 @@ import AdaptiveMusicPlayerCore
 import Foundation
 import Observation
 
+/// Equatable projection of playback menu command availability.
+/// Stored separately from `AudioPlayerSessionState` so 10 Hz progress updates
+/// do not invalidate SwiftUI `Commands` / AppKit menu tracking.
+struct PlaybackCommandCapabilities: Equatable {
+    let canTogglePlayPause: Bool
+    let canStopPlayback: Bool
+    let canSkipForward: Bool
+    let canSkipBackward: Bool
+    let canPlayNextTrack: Bool
+    let canPlayPreviousTrack: Bool
+    let canRevealCurrentTrackInFinder: Bool
+
+    init(sessionState: AudioPlayerSessionState) {
+        let isLoading = sessionState.isLoading
+        let hasLoadedFile = sessionState.currentDisplayTitle != nil
+        let canSkip = hasLoadedFile && !isLoading
+
+        self.canTogglePlayPause = hasLoadedFile && !isLoading
+        self.canStopPlayback = hasLoadedFile && !isLoading
+        self.canSkipForward = canSkip
+        self.canSkipBackward = canSkip
+        self.canPlayNextTrack = (sessionState.playlistSession?.canMoveToNextTrack ?? false) && !isLoading
+        self.canPlayPreviousTrack = (sessionState.playlistSession?.canMoveToPreviousTrack ?? false) && !isLoading
+        self.canRevealCurrentTrackInFinder = sessionState.currentTrackURL != nil && hasLoadedFile
+    }
+}
+
 @MainActor
 @Observable
 final class AudioPlayerStateStore {
     private(set) var sessionState = AudioPlayerSessionState()
+    private(set) var commandCapabilities = PlaybackCommandCapabilities(
+        sessionState: AudioPlayerSessionState()
+    )
     private let reducer: AudioPlayerSessionReducer
 
     init(reducer: AudioPlayerSessionReducer = AudioPlayerSessionReducer()) {
@@ -36,6 +66,11 @@ final class AudioPlayerStateStore {
             state: sessionState,
             action: action
         )
+
+        let nextCapabilities = PlaybackCommandCapabilities(sessionState: sessionState)
+        if nextCapabilities != commandCapabilities {
+            commandCapabilities = nextCapabilities
+        }
     }
 
     func sampleRatePresentation(

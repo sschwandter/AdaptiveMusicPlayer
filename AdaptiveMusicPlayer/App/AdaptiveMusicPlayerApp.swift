@@ -27,7 +27,7 @@ struct AdaptiveMusicPlayerApp: App {
         .defaultWindowPlacement { content, context in WindowPlacement(size: content.sizeThatFits(.unspecified)) }
         .windowStyle(.automatic)
         .commands {
-            PlaybackCommands()
+            PlaybackCommands(player: player)
         }
     }
 }

@@ -29,6 +29,10 @@ final class AudioPlayer {
         )
     }
 
+    var commandCapabilities: PlaybackCommandCapabilities {
+        stateStore.commandCapabilities
+    }
+
     private var sampleRatePresentation: SampleRatePresentationOutput {
         stateStore.sampleRatePresentation(
             isAttemptingPlaybackStart: isAttemptingPlaybackStart
