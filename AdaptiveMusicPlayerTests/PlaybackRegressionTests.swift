@@ -31,8 +31,9 @@ struct PlaybackRegressionTests {
 
         #expect(!state.isPlaying)
         #expect(!controller.isStartingPlayback)
+        #expect(state.sessionState.activity == .idle)
+        #expect(!state.hasError)
         #expect(players.playCount == playCountBeforeRestart)
-        #expect(state.statusMessage == "Paused")
         controller.send(.stop)
     }
 
@@ -55,7 +56,7 @@ struct PlaybackRegressionTests {
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(state.isLoading)
-        #expect(state.statusMessage == "Loading file...")
+        #expect(state.sessionState.activity == .loadingTrack)
         await controller.waitForCurrentActivity()
     }
 
@@ -175,8 +176,6 @@ struct PlaybackRegressionTests {
             hardwareSampleRate: 44_100,
             hardwareDeviceName: "DAC",
             supportedHardwareSampleRates: [44_100, 96_000],
-            hasError: false,
-            statusMessage: "",
             isPlaying: true,
             isAttemptingPlaybackStart: false
         ))

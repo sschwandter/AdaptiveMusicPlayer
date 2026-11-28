@@ -41,7 +41,6 @@ final class AudioPlayer {
 
     // MARK: - Dependencies
 
-    private let finderItemRevealer: FinderItemRevealing
     private let hardwareMonitor: AudioHardwareMonitor
     @ObservationIgnored
     private let controller: PlaybackController
@@ -58,7 +57,6 @@ final class AudioPlayer {
         trackLoader: AudioTrackLoading = AudioTrackLoader(),
         finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
     ) {
-        self.finderItemRevealer = finderItemRevealer
         let hardwareMonitor = AudioHardwareMonitor(
             stateStore: stateStore,
             hardwareObserver: hardwareObserver,
@@ -78,6 +76,9 @@ final class AudioPlayer {
             progressTracker: progressTracker,
             fetchHardwareInfo: { [hardwareMonitor] in
                 await hardwareMonitor.fetchHardwareInfo()
+            },
+            revealInFinder: { url in
+                finderItemRevealer.revealItem(at: url)
             }
         )
 
@@ -87,12 +88,6 @@ final class AudioPlayer {
     // MARK: - Commands
 
     func send(_ command: PlaybackCommand) {
-        if case .revealCurrentTrackInFinder = command {
-            guard let currentTrackURL = stateStore.currentTrackURL else { return }
-            finderItemRevealer.revealItem(at: currentTrackURL)
-            return
-        }
-
         controller.send(command)
     }
 

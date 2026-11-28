@@ -15,8 +15,6 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: false,
                 isAttemptingPlaybackStart: false
             )
@@ -35,8 +33,6 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: false,
                 isAttemptingPlaybackStart: false
             )
@@ -56,8 +52,6 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100, 96_000],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: false,
                 isAttemptingPlaybackStart: false
             )
@@ -77,8 +71,6 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100, 96_000],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: false,
                 isAttemptingPlaybackStart: true
             )
@@ -97,8 +89,6 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100, 48_000],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: true,
                 isAttemptingPlaybackStart: false
             )
@@ -117,8 +107,7 @@ struct SampleRatePresenterTests {
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100, 96_000],
-                hasError: true,
-                statusMessage: "Playback failed",
+                errorMessage: "Playback failed",
                 isPlaying: false,
                 isAttemptingPlaybackStart: false
             )
@@ -138,8 +127,6 @@ struct SampleRatePresenterTests {
                 hardwareDeviceName: "Virtual DAC",
                 supportedHardwareSampleRates: [44_100, 48_000, 96_000, 192_000, 384_000],
                 supportedHardwareSampleRateRanges: [SampleRateRange(minimum: 8_000, maximum: 384_000)],
-                hasError: false,
-                statusMessage: "",
                 isPlaying: false,
                 isAttemptingPlaybackStart: true
             )

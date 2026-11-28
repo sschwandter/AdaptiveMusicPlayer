@@ -52,21 +52,23 @@ struct PlaybackControllerTransitionTests {
         controller.send(.loadFile(url: replacementTrack, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
         #expect(stateStore.currentTrackURL == replacementTrack)
-        let statusAfterReplacement = stateStore.statusMessage
+        let audioInfoAfterReplacement = stateStore.currentAudioInfo
         let playCountAfterReplacement = players.playCount
 
-        // Resume the stale fetch: it must not commit the stale track, publish
-        // stale ready status, or start stale autoplay.
+        // Resume the stale fetch: it must not commit the stale track, overwrite
+        // state, or start stale autoplay.
         gate.release()
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(controller.isStartingPlayback == false)
+        #expect(stateStore.isPlaying == true)
+        #expect(stateStore.hasError == false)
         #expect(players.playCount == playCountAfterReplacement)
-        #expect(stateStore.statusMessage == statusAfterReplacement)
+        #expect(stateStore.currentAudioInfo == audioInfoAfterReplacement)
         #expect(stateStore.currentTrackURL == replacementTrack)
     }
 
-    @Test("A playback start cancelled during hardware fetch does not start playback or overwrite status")
+    @Test("A playback start cancelled during hardware fetch does not start playback or overwrite state")
     func playbackStartCancelledDuringHardwareFetchDoesNotPlayOrOverwriteStatus() async throws {
         let trackURL = URL(fileURLWithPath: "/tmp/track.wav")
         let gate = HardwareFetchGate()
@@ -99,16 +101,17 @@ struct PlaybackControllerTransitionTests {
 
         // User hits Stop while startup is suspended fetching hardware info.
         controller.send(.stop)
-        #expect(stateStore.statusMessage == "Stopped")
+        #expect(stateStore.isPlaying == false)
         #expect(stateStore.sessionState.activity == .idle)
+        #expect(stateStore.hasError == false)
 
         gate.release()
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(players.playCount == playCountBeforeRestart)
         #expect(stateStore.isPlaying == false)
-        #expect(stateStore.statusMessage == "Stopped")
         #expect(stateStore.sessionState.activity == .idle)
+        #expect(stateStore.hasError == false)
     }
 
     @Test("A stale load throwing a read error cannot clobber an active replacement load")
@@ -433,7 +436,7 @@ struct PlaybackControllerTransitionTests {
         #expect(progressTracker.stopCallCount > stopsBeforeFailure)
         #expect(!stateStore.isPlaying)
         #expect(stateStore.hasError)
-        #expect(stateStore.statusMessage.contains("Audio hardware disconnected"))
+        #expect(stateStore.errorMessage?.contains("Audio hardware disconnected") == true)
         #expect(stateStore.currentAudioInfo != nil)
     }
 

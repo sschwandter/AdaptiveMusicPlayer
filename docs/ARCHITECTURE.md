@@ -9,10 +9,9 @@ AdaptiveMusicPlayerApp (single Window + AppDelegate + app-scoped AudioPlayer)
   └── ContentView & subviews ────────────────────────────────┤
                                                              ▼
                                                         AudioPlayer (@Observable)
-                                                          ├── FinderItemRevealer (.revealCurrentTrackInFinder)
                                                           ├── AudioHardwareMonitor (Core Audio observer)
                                                           ├── PlaybackStateStore (reducer + session state + command capabilities)
-                                                          └── PlaybackController (orchestrator)
+                                                          └── PlaybackController (orchestrator + Finder reveal callback)
                                                                 ├── TrackPreparationService (off-main I/O & playlist resolution)
                                                                 ├── AudioPlaybackEngine (@MainActor AVAudioPlayer + Core Audio rate sync)
                                                                 └── PlaybackProgressTracker (AsyncStream<ProgressEvent>)
@@ -32,15 +31,15 @@ Sandboxed macOS app (`ENABLE_APP_SANDBOX = YES`, read-only user-selected files) 
   - `WindowFilePickerActions.swift`: `@FocusedValue` bridge carrying only the two window-scoped importer triggers (`openFilePicker`, `openFolderPicker`), with constant-true `Equatable` so 10 Hz view updates do not rebuild the menu bar.
   - `FinderItemRevealer.swift`: `NSWorkspace` integration for revealing the current track in Finder.
 - **`Features/Playback/Session/`** *(no SwiftUI)* — state and orchestration:
-  - `AudioPlayer.swift`: `@Observable` SwiftUI facade exposing `contentViewState`, `commandCapabilities`, writable `volume` (setter sends `.setVolume`), and `send(_:)`. Owns `AudioHardwareMonitor`, handles `.revealCurrentTrackInFinder` directly via `FinderItemRevealer`, and forwards all other commands to `PlaybackController`.
-  - `PlaybackController.swift`: Orchestrates loading, playlist navigation, playback control, sample-rate startup, and active-playback lifetime tasks.
+  - `AudioPlayer.swift`: `@Observable` SwiftUI facade exposing `contentViewState`, `commandCapabilities`, writable `volume` (setter sends `.setVolume`), and `send(_:)` (forwarding every `PlaybackCommand` directly to `PlaybackController`). Wires up `AudioHardwareMonitor` and injects `FinderItemRevealer` into `PlaybackController`.
+  - `PlaybackController.swift`: Orchestrates loading, playlist navigation, playback control, sample-rate startup, Finder reveal, and active-playback lifetime tasks.
   - `PlaybackPolicy.swift`: Single home for autoplay rules (`openFile`, `openFolder`, `dropItems`, `navigatePlaylist`, `trackFinished` always autoplay; `selectPlaylistTrack` autoplays only when playback intent is active).
   - `AudioHardwareMonitor.swift`: Subscribes to Core Audio change notifications for the app's lifetime with `refreshGeneration` latest-wins ordering, and exposes `fetchHardwareInfo()` for session transitions and periodic refreshes.
-  - `PlaybackCommand.swift`: Command enum sent by views and menu commands into `AudioPlayer.send(_:)`.
-  - `PlaybackSessionState.swift` & `PlaybackSessionReducer.swift`: Authoritative value-type session state (playback phase, loading/startup activity, status, active `ScopedPlaylist`, hardware info, progress, volume, seek latch, pruned display-title cache) and pure reducer applying `PlaybackAction`.
+  - `PlaybackCommand.swift`: Command enum sent by views and menu commands through `AudioPlayer.send(_:)` into `PlaybackController`.
+  - `PlaybackSessionState.swift` & `PlaybackSessionReducer.swift`: Authoritative domain-fact session state (playback phase, loading/startup activity, `lastError: PlaybackError?`, active `ScopedPlaylist`, hardware info, progress, volume, seek latch, pruned display-title cache) and pure reducer applying `PlaybackAction` with zero UI copy.
   - `PlaybackStateStore.swift`: `@Observable` store holding `sessionState` and a separate tracked `PlaybackCommandCapabilities` (`Equatable` struct), plus presentation builder entry points.
 - **`Features/Playback/Presentation/`** *(no SwiftUI)* — pure view projections:
-  - `ContentViewState.swift`, `ContentViewStatePresenter.swift`, `PlayerStatusPresenter.swift`, `SampleRatePresenter.swift`, `TimeFormatter.swift` (`nonisolated`).
+  - `ContentViewState.swift`, `ContentViewStatePresenter.swift`, `SampleRatePresenter.swift`, `TimeFormatter.swift` (`nonisolated`).
 - **`Features/Playback/Views/`** *(SwiftUI)*:
   - `ContentView.swift` (window shell, file/folder importers, drop target, focused picker actions), `PlayerHeaderCardView.swift` (header, Finder context menu, local scrub slider state), `SampleRateBannerView.swift`, `TransportControlsView.swift`, `PlaylistBrowserView.swift`, and `PlaybackTheme.swift`.
 
@@ -74,14 +73,14 @@ UI-free, AppKit-free playback framework (nonisolated by default; specific types 
 1. **Synchronous entry on `@MainActor`:**
    - **Loads** (file, folder, drop, playlist navigation/selection, auto-advance on finish) cancel any active transition, bump `transitionGeneration`, stop current playback (`engine.stop()` + stop lifetime tasks), and dispatch `.loadStarted` — preserving any installed `AudioInfo` as `.ready`, resetting `currentTime = 0`, and entering `.scanningFolder` or `.loadingTrack`.
    - **Playback start** (`startPlayback`) ignores requests while `isLoading` or `isStartingPlayback`; otherwise (when a track is installed) bumps `transitionGeneration` and dispatches `.playbackStarting`.
-   - **Cancellation:** `stop()` cancels any active transition; `pause()` during `.startingPlayback` cancels the startup transition and clears `.startingPlayback` with a `"Paused"` status.
+   - **Cancellation:** `stop()` cancels any active transition; `pause()` during `.startingPlayback` cancels the startup transition and dispatches `.playbackStartCancelled`.
 2. **Async preparation (does not replace `AVAudioPlayer` or `activePlaylist`):**
    - For loads: optional `importerDismissalDelay` sleep, `TrackPreparationService.resolvePlaylist` (dispatching `.loadPhaseUpdated(.loadingTrack)` on `@MainActor` once a folder/drop scan finishes), `TrackPreparationService.loadAudioData` off `@MainActor`, and `fetchHardwareInfo()` (via the `CoreAudioSampleRateManager` actor).
    - For playback start: `engine.syncSampleRateIfNeeded(for:)` switches and settles the hardware rate via `CoreAudioSampleRateManager` (swallowing hardware refusals so playback still starts resampled, while propagating `CancellationError`), followed by `fetchHardwareInfo()`.
 3. **Generation-checked synchronous commit on `@MainActor` (zero `await`s):**
    - Guard `isCurrentTransition(generation)` (`generation == transitionGeneration && !Task.isCancelled`).
-   - Load commit: `engine.install(audioData:volume:)` + `.trackCommitted` + ready status. If `PlaybackPolicy.shouldAutoplay(...)` is true, the same transition then dispatches `.playbackStarting` and runs playback startup (a second prepare -> commit step).
-   - Start commit: `engine.startPlaying(isAtEnd:)` + `.playbackStarted` + playing status + start lifetime tasks.
+   - Load commit: `engine.install(audioData:volume:)` + `.trackCommitted`. If `PlaybackPolicy.shouldAutoplay(...)` is true, the same transition then dispatches `.playbackStarting` and runs playback startup (a second prepare -> commit step).
+   - Start commit: `engine.startPlaying(isAtEnd:)` + `.playbackStarted` + start lifetime tasks.
 
 **Failure & cancellation preservation:** Because `AVAudioPlayer` replacement and `activePlaylist` updates happen only at commit time, a cancelled or failed load leaves the previously installed track (stopped at `0:00`) and playlist intact without rollback logic (if no track was loaded yet, an error transitions `playback` to `.unavailable`). If autoplay startup fails or is cancelled *after* track commit, the newly committed track remains installed.
 

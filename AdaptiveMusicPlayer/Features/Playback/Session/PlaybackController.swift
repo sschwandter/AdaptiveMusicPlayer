@@ -25,8 +25,8 @@ final class PlaybackController {
     private let engine: AudioPlaybackEngine
     private let trackPreparer: TrackPreparing
     private let progressTracker: PlaybackProgressTracking
-    private let statusPresenter: PlayerStatusPresenter
     private let fetchHardwareInfo: @MainActor () async -> AudioDeviceInfo?
+    private let revealInFinder: @MainActor (URL) -> Void
 
     // Single replaceable async transition slot (load / playback startup)
     private var activeTransitionTask: Task<Void, Never>?
@@ -43,14 +43,14 @@ final class PlaybackController {
         trackPreparer: TrackPreparing = TrackPreparationService(),
         progressTracker: PlaybackProgressTracking,
         fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo?,
-        statusPresenter: PlayerStatusPresenter = PlayerStatusPresenter()
+        revealInFinder: @escaping @MainActor (URL) -> Void = { _ in }
     ) {
         self.stateStore = stateStore
         self.engine = engine
         self.trackPreparer = trackPreparer
         self.progressTracker = progressTracker
         self.fetchHardwareInfo = fetchHardwareInfo
-        self.statusPresenter = statusPresenter
+        self.revealInFinder = revealInFinder
     }
 
     var isStartingPlayback: Bool {
@@ -78,7 +78,7 @@ final class PlaybackController {
         case .loadDroppedItems(let urls):
             loadDroppedItems(urls: urls)
         case .reportFileSelectionError(let message):
-            showError(.loadFailed(message))
+            dispatch(.failed(.loadFailed(message)))
         case .togglePlayPause:
             togglePlayPause()
         case .stop:
@@ -96,8 +96,8 @@ final class PlaybackController {
         case .selectPlaylistTrack(let index):
             selectPlaylistTrack(at: index)
         case .revealCurrentTrackInFinder:
-            // Handled by AudioPlayer before reaching the controller.
-            break
+            guard let currentTrackURL = stateStore.currentTrackURL else { return }
+            revealInFinder(currentTrackURL)
         case .setVolume(let volume):
             let clampedVolume = engine.setVolume(volume)
             dispatch(.volumeChanged(clampedVolume))
@@ -107,11 +107,9 @@ final class PlaybackController {
     // MARK: - Loading
 
     private func loadFile(url: URL, importerDismissalDelay: Duration) {
-        guard let pendingPlaylist = ScopedPlaylist.singleTrack(url) else { return }
-
         startLoadTransition(
             source: .file(url),
-            initialPhase: .loadingTrack(pendingPlaylist),
+            initialPhase: .loadingTrack,
             importerDismissalDelay: importerDismissalDelay,
             trigger: .openFile
         )
@@ -147,7 +145,7 @@ final class PlaybackController {
 
         startLoadTransition(
             source: .playlistTrack(nextPlaylist),
-            initialPhase: .loadingTrack(nextPlaylist),
+            initialPhase: .loadingTrack,
             importerDismissalDelay: .zero,
             trigger: trigger
         )
@@ -161,7 +159,7 @@ final class PlaybackController {
 
         startLoadTransition(
             source: .playlistTrack(nextPlaylist),
-            initialPhase: .loadingTrack(nextPlaylist),
+            initialPhase: .loadingTrack,
             importerDismissalDelay: .zero,
             trigger: .selectPlaylistTrack
         )
@@ -217,7 +215,7 @@ final class PlaybackController {
         guard isCurrentTransition(generation) else { return }
 
         if source.requiresFolderScan {
-            dispatch(.loadPhaseUpdated(.loadingTrack(scopedPlaylist)))
+            dispatch(.loadPhaseUpdated(.loadingTrack))
         }
 
         let audioData = try await trackPreparer.loadAudioData(from: scopedPlaylist.currentTrackURL)
@@ -237,7 +235,6 @@ final class PlaybackController {
                 hardwareInfo: hardwareInfo
             )
         )
-        showReadyStatus(for: audioInfo)
 
         if autoplayOnSuccess {
             dispatch(.playbackStarting)
@@ -259,7 +256,7 @@ final class PlaybackController {
         // Play does not preempt an in-flight load or duplicate an active startup.
         guard !stateStore.isLoading, !stateStore.isStartingPlayback else { return }
         guard let audioInfo = stateStore.currentAudioInfo, engine.hasActivePlayer else {
-            showError(.noFileLoaded)
+            dispatch(.failed(.noFileLoaded))
             return
         }
 
@@ -281,7 +278,6 @@ final class PlaybackController {
         let isAtEnd = stateStore.isFinished
         let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
         dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
-        showPlayingStatus()
         startPlaybackLifetimeTasks()
     }
 
@@ -291,7 +287,7 @@ final class PlaybackController {
             // fetching hardware info), so cancel startup instead of calling `engine.pause()`.
             cancelActiveTransition()
             stopPlaybackLifetimeTasks()
-            dispatchStatus(statusPresenter.presentInfo(message: "Paused"))
+            dispatch(.playbackStartCancelled)
             return
         }
 
@@ -300,7 +296,7 @@ final class PlaybackController {
             stopPlaybackLifetimeTasks()
             dispatch(.playbackPaused(audioInfo))
         } catch let error as PlaybackError {
-            showError(error)
+            dispatch(.failed(error))
         } catch {
             assertionFailure("Unexpected error from engine.pause(): \(error)")
         }
@@ -392,10 +388,10 @@ final class PlaybackController {
                 // already updated session state synchronously.
             } catch let error as PlaybackError {
                 guard self.isCurrentTransition(generation) else { return }
-                self.showError(error)
+                self.dispatch(.failed(error))
             } catch {
                 guard self.isCurrentTransition(generation) else { return }
-                self.showError(.loadFailed(error.localizedDescription))
+                self.dispatch(.failed(.loadFailed(error.localizedDescription)))
             }
         }
     }
@@ -465,58 +461,7 @@ final class PlaybackController {
         stopPlaybackLifetimeTasks()
         let preservedAudioInfo = engine.stop()
         dispatch(.playbackStopped(preservedAudioInfo: preservedAudioInfo))
-        showError(.playbackInterrupted(reason))
-    }
-
-    // MARK: - Status Presentation
-
-    private func showReadyStatus(for audioInfo: AudioInfo) {
-        let sampleRatePresentation = stateStore.sampleRatePresentation(
-            isAttemptingPlaybackStart: false
-        )
-        dispatchStatus(
-            statusPresenter.presentReady(
-                PlayerStatusContext(
-                    hasPlaylist: stateStore.activePlaylist?.trackCount ?? 0 > 1,
-                    playlistTrackPosition: stateStore.activePlaylist?.positionDescription,
-                    sampleRate: audioInfo.sampleRate,
-                    hardwareDeviceName: sampleRatePresentation.hardwareDeviceDisplayName,
-                    hasSampleRateMismatch: sampleRatePresentation.hasMismatch,
-                    sampleRateStatusDetail: sampleRatePresentation.statusDetail
-                )
-            )
-        )
-    }
-
-    private func showPlayingStatus() {
-        let sampleRatePresentation = stateStore.sampleRatePresentation(
-            isAttemptingPlaybackStart: false
-        )
-        dispatchStatus(
-            statusPresenter.presentPlaying(
-                PlayerStatusContext(
-                    hasPlaylist: stateStore.activePlaylist?.trackCount ?? 0 > 1,
-                    playlistTrackPosition: stateStore.activePlaylist?.positionDescription,
-                    sampleRate: stateStore.fileSampleRate,
-                    hardwareDeviceName: sampleRatePresentation.hardwareDeviceDisplayName,
-                    hasSampleRateMismatch: sampleRatePresentation.hasMismatch,
-                    sampleRateStatusDetail: sampleRatePresentation.statusDetail
-                )
-            )
-        )
-    }
-
-    private func showError(_ error: PlaybackError) {
-        dispatchStatus(
-            statusPresenter.presentError(
-                error,
-                hasCurrentAudio: stateStore.currentAudioInfo != nil
-            )
-        )
-    }
-
-    private func dispatchStatus(_ output: PlayerStatusPresentationOutput) {
-        dispatch(.statusPresented(output))
+        dispatch(.failed(.playbackInterrupted(reason)))
     }
 
     private func dispatch(_ action: PlaybackAction) {

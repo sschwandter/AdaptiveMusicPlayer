@@ -17,7 +17,7 @@ struct PlaybackSessionStateTests {
         let state = PlaybackSessionState(
             playback: .playing(audioInfo),
             activity: .loadingTrack,
-            status: StatusPresentationState(kind: .info, message: "Loading"),
+            lastError: nil,
             playlist: .init(),
             hardware: HardwarePresentationState(
                 deviceName: "Built-in Output",
@@ -38,7 +38,7 @@ struct PlaybackSessionStateTests {
         #expect(state.isPlaying)
         #expect(state.isLoading)
         #expect(!state.hasError)
-        #expect(state.statusMessage == "Loading")
+        #expect(state.errorMessage == nil)
         #expect(state.hasLoadedAudio)
     }
 

@@ -33,7 +33,6 @@ struct ContentViewStatePresenterTests {
                 sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .idle,
-                    status: .init(),
                     playlist: PlaylistPresentationState(
                         activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),
@@ -66,7 +65,6 @@ struct ContentViewStatePresenterTests {
                 sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .idle,
-                    status: .init(),
                     playlist: PlaylistPresentationState(activePlaylist: activePlaylist),
                     hardware: .init(),
                     currentTime: 30,
@@ -95,7 +93,6 @@ struct ContentViewStatePresenterTests {
                 sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .loadingTrack,
-                    status: .init(),
                     playlist: PlaylistPresentationState(
                         activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),
@@ -122,7 +119,6 @@ struct ContentViewStatePresenterTests {
                 sessionState: PlaybackSessionState(
                     playback: .playing(audioInfo),
                     activity: .idle,
-                    status: .init(),
                     playlist: PlaylistPresentationState(
                         activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),

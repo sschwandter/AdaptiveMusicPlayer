@@ -51,8 +51,9 @@ final class PlaybackStateStore {
 
     var currentTime: Double { sessionState.currentTime }
     var duration: Double { sessionState.duration }
-    var statusMessage: String { sessionState.statusMessage }
+    var lastError: PlaybackError? { sessionState.lastError }
     var hasError: Bool { sessionState.hasError }
+    var errorMessage: String? { sessionState.errorMessage }
     var currentFileName: String? { sessionState.currentFileName }
     var currentDisplayTitle: String? { sessionState.currentDisplayTitle }
     var fileSampleRate: Double { sessionState.fileSampleRate }
@@ -90,8 +91,7 @@ final class PlaybackStateStore {
                 hardwareDeviceName: hardwareDeviceName,
                 supportedHardwareSampleRates: supportedHardwareSampleRates,
                 supportedHardwareSampleRateRanges: supportedHardwareSampleRateRanges,
-                hasError: hasError,
-                statusMessage: statusMessage,
+                errorMessage: errorMessage,
                 isPlaying: isPlaying,
                 isAttemptingPlaybackStart: isAttemptingPlaybackStart
             )

@@ -7,8 +7,7 @@ struct SampleRatePresentationInput {
     let hardwareDeviceName: String
     let supportedHardwareSampleRates: [Double]
     let supportedHardwareSampleRateRanges: [SampleRateRange]
-    let hasError: Bool
-    let statusMessage: String
+    let errorMessage: String?
     let isPlaying: Bool
     let isAttemptingPlaybackStart: Bool
 
@@ -18,8 +17,7 @@ struct SampleRatePresentationInput {
         hardwareDeviceName: String,
         supportedHardwareSampleRates: [Double],
         supportedHardwareSampleRateRanges: [SampleRateRange] = [],
-        hasError: Bool,
-        statusMessage: String,
+        errorMessage: String? = nil,
         isPlaying: Bool,
         isAttemptingPlaybackStart: Bool
     ) {
@@ -28,8 +26,7 @@ struct SampleRatePresentationInput {
         self.hardwareDeviceName = hardwareDeviceName
         self.supportedHardwareSampleRates = supportedHardwareSampleRates
         self.supportedHardwareSampleRateRanges = supportedHardwareSampleRateRanges
-        self.hasError = hasError
-        self.statusMessage = statusMessage
+        self.errorMessage = errorMessage
         self.isPlaying = isPlaying
         self.isAttemptingPlaybackStart = isAttemptingPlaybackStart
     }
@@ -86,12 +83,12 @@ struct SampleRatePresenter {
         statusDetail: String,
         hasMismatch: Bool
     ) -> SampleRateBannerPresentation {
-        if input.hasError {
+        if let errorMessage = input.errorMessage {
             return SampleRateBannerPresentation(
                 title: "Playback Error",
                 detail: nil,
                 iconName: "exclamationmark.triangle.fill",
-                helpText: input.statusMessage.isEmpty ? "Playback error" : input.statusMessage,
+                helpText: errorMessage.isEmpty ? "Playback error" : errorMessage,
                 style: .error
             )
         }

@@ -11,9 +11,7 @@ struct PlaybackSessionReducerTests {
     @Test("load started preserves current audio and playlist, resets seek latch, and sets loading state")
     func loadStartedPreservesAudioAndPlaylistAndSetsLoadingState() throws {
         let existingURL = URL(fileURLWithPath: "/tmp/existing.wav")
-        let nextURL = URL(fileURLWithPath: "/tmp/next.wav")
         let existingPlaylist = try #require(ScopedPlaylist.singleTrack(existingURL))
-        let nextPlaylist = try #require(ScopedPlaylist.singleTrack(nextURL))
         let audioInfo = AudioInfo(
             fileName: "existing.wav",
             displayTitle: "Existing",
@@ -22,6 +20,7 @@ struct PlaybackSessionReducerTests {
         )
         let initialState = PlaybackSessionState(
             playback: .playing(audioInfo),
+            lastError: .loadFailed("Previous error"),
             playlist: PlaylistPresentationState(activePlaylist: existingPlaylist),
             currentTime: 0.5,
             isSeeking: true
@@ -31,7 +30,7 @@ struct PlaybackSessionReducerTests {
             state: initialState,
             action: .loadStarted(
                 preservedAudioInfo: nil,
-                phase: .loadingTrack(nextPlaylist)
+                phase: .loadingTrack
             )
         )
 
@@ -43,7 +42,7 @@ struct PlaybackSessionReducerTests {
         #expect(reducedAudioInfo.fileName == "existing.wav")
         #expect(nextState.activePlaylist?.currentTrackURL == existingURL)
         #expect(nextState.activity == .loadingTrack)
-        #expect(nextState.status.message == "Loading file...")
+        #expect(nextState.lastError == nil)
         #expect(nextState.currentTime == 0)
         #expect(nextState.isSeeking == false)
     }
@@ -65,7 +64,12 @@ struct PlaybackSessionReducerTests {
             supportedSampleRates: [44_100, 96_000]
         )
 
-        var initialState = PlaybackSessionState(currentTime: 2, isSeeking: true)
+        var initialState = PlaybackSessionState(
+            activity: .loadingTrack,
+            lastError: .loadFailed("Stale"),
+            currentTime: 2,
+            isSeeking: true
+        )
         initialState.displayTitlesByTrackURL = [staleURL: "Stale"]
 
         let readyState = reducer.reduce(
@@ -79,6 +83,8 @@ struct PlaybackSessionReducerTests {
         )
 
         #expect(readyState.activePlaylist?.currentTrackURL == keptURL)
+        #expect(readyState.activity == .idle)
+        #expect(readyState.lastError == nil)
         #expect(readyState.currentTime == 0)
         #expect(readyState.isSeeking == false)
         #expect(readyState.displayTitlesByTrackURL[keptURL] == "Kept Title")
@@ -108,9 +114,13 @@ struct PlaybackSessionReducerTests {
         let startingState = reducer.reduce(
             state: PlaybackSessionState(
                 playback: .ready(audioInfo),
-                status: StatusPresentationState(kind: .error, message: "Old error")
+                lastError: .playbackStartFailed
             ),
             action: .playbackStarting
+        )
+        let cancelledStartState = reducer.reduce(
+            state: startingState,
+            action: .playbackStartCancelled
         )
         let playingState = reducer.reduce(
             state: startingState,
@@ -136,14 +146,24 @@ struct PlaybackSessionReducerTests {
         #expect(startingState.activity == .startingPlayback)
         #expect(startingState.isStartingPlayback)
         #expect(!startingState.hasError)
+        #expect(cancelledStartState.activity == .idle)
+        #expect(!cancelledStartState.isPlaying)
         #expect(playingState.isPlaying)
         #expect(playingState.activity == .idle)
         #expect(progressState.currentTime == 4)
         #expect(!pausedState.isPlaying)
         #expect(pausedState.currentTime == 4)
-        #expect(pausedState.statusMessage == "Paused")
+        guard case .paused(let pausedInfo) = pausedState.playback else {
+            Issue.record("Expected paused playback state.")
+            return
+        }
+        #expect(pausedInfo == audioInfo)
         #expect(stoppedState.currentTime == 0)
-        #expect(stoppedState.statusMessage == "Stopped")
+        guard case .ready(let stoppedInfo) = stoppedState.playback else {
+            Issue.record("Expected ready playback state after stop.")
+            return
+        }
+        #expect(stoppedInfo == audioInfo)
         #expect(finishedState.currentTime == 10)
         #expect(finishedState.isFinished)
     }
@@ -177,6 +197,45 @@ struct PlaybackSessionReducerTests {
         #expect(info == audioInfo)
     }
 
+    @Test("failure without loaded audio marks playback unavailable and clears activity")
+    func failureWithoutLoadedAudioMarksPlaybackUnavailable() {
+        let failedState = reducer.reduce(
+            state: PlaybackSessionState(activity: .loadingTrack),
+            action: .failed(.playbackStartFailed)
+        )
+
+        #expect(failedState.activity == .idle)
+        #expect(failedState.lastError == .playbackStartFailed)
+        #expect(failedState.hasError)
+        #expect(failedState.errorMessage == "Failed to start audio playback")
+        guard case .unavailable = failedState.playback else {
+            Issue.record("Expected unavailable playback state when failing with no loaded track.")
+            return
+        }
+    }
+
+    @Test("failure with loaded audio preserves playback while recording the error")
+    func failureWithLoadedAudioPreservesPlayback() {
+        let audioInfo = AudioInfo(
+            fileName: "track.wav",
+            displayTitle: "Track",
+            duration: 10,
+            sampleRate: 44_100
+        )
+        let failedState = reducer.reduce(
+            state: PlaybackSessionState(playback: .ready(audioInfo), activity: .loadingTrack),
+            action: .failed(.loadFailed("Unreadable"))
+        )
+
+        #expect(failedState.activity == .idle)
+        #expect(failedState.lastError == .loadFailed("Unreadable"))
+        guard case .ready(let preservedInfo) = failedState.playback else {
+            Issue.record("Expected existing track to remain ready on failure.")
+            return
+        }
+        #expect(preservedInfo == audioInfo)
+    }
+
     @Test("hardware and ignored-command actions update only their own slices")
     func hardwareAndIgnoredCommandActions() {
         let deviceInfo = AudioDeviceInfo(
@@ -191,9 +250,7 @@ struct PlaybackSessionReducerTests {
         )
         let failedState = reducer.reduce(
             state: hardwareState,
-            action: .statusPresented(
-                PlayerStatusPresenter().presentError(.noFileLoaded, hasCurrentAudio: false)
-            )
+            action: .failed(.noFileLoaded)
         )
         let ignoredState = reducer.reduce(
             state: failedState,
@@ -202,7 +259,7 @@ struct PlaybackSessionReducerTests {
 
         #expect(hardwareState.hardwareDeviceName == "Test Device")
         #expect(failedState.hasError)
-        #expect(ignoredState.statusMessage == failedState.statusMessage)
+        #expect(ignoredState.lastError == failedState.lastError)
     }
 
     @Test("ignored command releases the seek latch so progress updates resume")

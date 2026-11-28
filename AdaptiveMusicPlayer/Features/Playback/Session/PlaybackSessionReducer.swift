@@ -1,9 +1,9 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
-enum PlaybackLoadPhase {
+enum PlaybackLoadPhase: Equatable {
     case scanningFolder
-    case loadingTrack(ScopedPlaylist)
+    case loadingTrack
 }
 
 enum PlaybackAction {
@@ -16,6 +16,7 @@ enum PlaybackAction {
         hardwareInfo: AudioDeviceInfo?
     )
     case playbackStarting
+    case playbackStartCancelled
     case playbackStarted(audioInfo: AudioInfo, hardwareInfo: AudioDeviceInfo?)
     case playbackPaused(AudioInfo)
     case playbackStopped(preservedAudioInfo: AudioInfo?)
@@ -25,7 +26,7 @@ enum PlaybackAction {
     case seekStarted
     case seekFinished(Double)
     case hardwareInfoChanged(AudioDeviceInfo?)
-    case statusPresented(PlayerStatusPresentationOutput)
+    case failed(PlaybackError)
     case commandIgnored(PlaybackError)
 }
 
@@ -38,21 +39,25 @@ struct PlaybackSessionReducer {
 
         switch action {
         case .loadStarted(let preservedAudioInfo, let phase):
-            nextState.playback = loadingPlaybackState(
+            nextState.playback = preservedPlaybackState(
                 preservedAudioInfo: preservedAudioInfo,
                 currentPlayback: state.playback
             )
             nextState.currentTime = 0
             nextState.isSeeking = false
+            nextState.lastError = nil
             applyLoadingPhase(phase, to: &nextState)
 
         case .loadPhaseUpdated(let phase):
+            nextState.lastError = nil
             applyLoadingPhase(phase, to: &nextState)
 
         case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo):
             nextState.activePlaylist = scopedPlaylist
             nextState.pruneDisplayTitles(keeping: scopedPlaylist.playlist.tracks)
             nextState.playback = .ready(audioInfo)
+            nextState.activity = .idle
+            nextState.lastError = nil
             nextState.currentTime = 0
             nextState.isSeeking = false
             nextState.recordLoadedTrack(audioInfo, for: url)
@@ -61,35 +66,31 @@ struct PlaybackSessionReducer {
         case .playbackStarting:
             nextState.activity = .startingPlayback
             // Clear stale errors when playback is started or retried.
-            if nextState.status.kind == .error {
-                nextState.status = StatusPresentationState()
-            }
+            nextState.lastError = nil
+
+        case .playbackStartCancelled:
+            nextState.activity = .idle
 
         case .playbackStarted(let audioInfo, let hardwareInfo):
             nextState.playback = .playing(audioInfo)
             nextState.activity = .idle
+            nextState.lastError = nil
             applyHardwareInfo(hardwareInfo, to: &nextState)
 
         case .playbackPaused(let audioInfo):
             nextState.playback = .paused(audioInfo)
             nextState.activity = .idle
-            nextState.status = StatusPresentationState(
-                kind: .info,
-                message: "Paused"
-            )
+            nextState.lastError = nil
 
         case .playbackStopped(let preservedAudioInfo):
-            nextState.playback = stoppedPlaybackState(
+            nextState.playback = preservedPlaybackState(
                 preservedAudioInfo: preservedAudioInfo,
                 currentPlayback: state.playback
             )
             nextState.currentTime = 0
             nextState.isSeeking = false
             nextState.activity = .idle
-            nextState.status = StatusPresentationState(
-                kind: .info,
-                message: "Stopped"
-            )
+            nextState.lastError = nil
 
         case .playbackFinished(let audioInfo):
             if let audioInfo {
@@ -98,10 +99,7 @@ struct PlaybackSessionReducer {
             nextState.currentTime = nextState.duration
             nextState.isSeeking = false
             nextState.activity = .idle
-            nextState.status = StatusPresentationState(
-                kind: .info,
-                message: "Playback finished"
-            )
+            nextState.lastError = nil
 
         case .progressChanged(let currentTime):
             if !state.isSeeking {
@@ -126,12 +124,11 @@ struct PlaybackSessionReducer {
         case .hardwareInfoChanged(let deviceInfo):
             applyHardwareInfo(deviceInfo, to: &nextState)
 
-        case .statusPresented(let output):
-            nextState.activity = output.loading
-            nextState.status = output.status
-
-            if let playbackOverride = output.playbackOverride {
-                nextState.playback = playbackOverride
+        case .failed(let error):
+            nextState.activity = .idle
+            nextState.lastError = error
+            if !nextState.hasLoadedAudio {
+                nextState.playback = .unavailable
             }
 
         case .commandIgnored:
@@ -167,26 +164,12 @@ struct PlaybackSessionReducer {
         switch phase {
         case .scanningFolder:
             state.activity = .scanningFolder
-            state.status = StatusPresentationState(
-                kind: .info,
-                message: "Scanning folder..."
-            )
-        case .loadingTrack(let scopedPlaylist):
+        case .loadingTrack:
             state.activity = .loadingTrack
-            state.status = StatusPresentationState(
-                kind: .info,
-                message: Self.loadingMessage(for: scopedPlaylist)
-            )
         }
     }
 
-    private static func loadingMessage(for scopedPlaylist: ScopedPlaylist) -> String {
-        scopedPlaylist.trackCount > 1
-            ? "Loading track \(scopedPlaylist.positionDescription)..."
-            : "Loading file..."
-    }
-
-    private func loadingPlaybackState(
+    private func preservedPlaybackState(
         preservedAudioInfo: AudioInfo?,
         currentPlayback: PlaybackPresentationState
     ) -> PlaybackPresentationState {
@@ -199,20 +182,5 @@ struct PlaybackSessionReducer {
         }
 
         return .idle
-    }
-
-    private func stoppedPlaybackState(
-        preservedAudioInfo: AudioInfo?,
-        currentPlayback: PlaybackPresentationState
-    ) -> PlaybackPresentationState {
-        if let preservedAudioInfo {
-            return .ready(preservedAudioInfo)
-        }
-
-        guard let currentAudioInfo = currentPlayback.audioInfo else {
-            return .idle
-        }
-
-        return .ready(currentAudioInfo)
     }
 }

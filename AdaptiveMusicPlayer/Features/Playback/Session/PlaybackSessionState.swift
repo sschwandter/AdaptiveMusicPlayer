@@ -29,27 +29,15 @@ enum LoadingPresentationState: Equatable {
     case scanningFolder
     case loadingTrack
     case startingPlayback
-    case failed
 
     var isActive: Bool {
         switch self {
         case .scanningFolder, .loadingTrack:
             return true
-        case .idle, .startingPlayback, .failed:
+        case .idle, .startingPlayback:
             return false
         }
     }
-}
-
-struct StatusPresentationState {
-    enum Kind {
-        case neutral
-        case info
-        case error
-    }
-
-    var kind: Kind = .neutral
-    var message: String = ""
 }
 
 struct PlaylistPresentationState {
@@ -66,7 +54,7 @@ struct HardwarePresentationState {
 struct PlaybackSessionState {
     var playback: PlaybackPresentationState = .idle
     var activity: LoadingPresentationState = .idle
-    var status: StatusPresentationState = .init()
+    var lastError: PlaybackError? = nil
     var playlist: PlaylistPresentationState = .init()
     var hardware: HardwarePresentationState = .init()
     var currentTime: Double = 0
@@ -75,8 +63,8 @@ struct PlaybackSessionState {
     var displayTitlesByTrackURL: [URL: String] = [:]
 
     var duration: Double { playback.audioInfo?.duration ?? 0 }
-    var statusMessage: String { status.message }
-    var hasError: Bool { status.kind == .error }
+    var hasError: Bool { lastError != nil }
+    var errorMessage: String? { lastError?.localizedDescription }
     var currentFileName: String? { playback.audioInfo?.fileName }
     var currentDisplayTitle: String? {
         if let currentTrackURL, let title = displayTitlesByTrackURL[currentTrackURL] {
