@@ -149,7 +149,8 @@ struct AudioPlayerSessionReducer {
             state.hardware = HardwarePresentationState(
                 deviceName: deviceInfo.name,
                 currentSampleRate: deviceInfo.currentSampleRate,
-                supportedSampleRates: deviceInfo.supportedSampleRates
+                supportedSampleRates: deviceInfo.supportedSampleRates,
+                supportedSampleRateRanges: deviceInfo.supportedSampleRateRanges
             )
         } else {
             state.hardware = HardwarePresentationState()

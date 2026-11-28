@@ -8,16 +8,26 @@ import AVFoundation
 @MainActor
 struct PlaybackProgressTrackerTests {
 
-    /// Collects events from a progress stream on the main actor so tests can
-    /// observe whether `.finished` was emitted without racing on a local var.
+    /// Collects terminal events from a progress stream on the main actor so tests
+    /// can observe `.finished` / `.failed` without racing on a local var.
     @MainActor
     private final class ProgressEventCollector {
         private(set) var didFinish = false
+        private(set) var didFail = false
+        private(set) var failureReason: String?
 
         func consume(_ stream: AsyncStream<ProgressEvent>) -> Task<Void, Never> {
             Task { @MainActor in
                 for await event in stream {
-                    if case .finished = event { didFinish = true }
+                    switch event {
+                    case .progress:
+                        break
+                    case .finished:
+                        didFinish = true
+                    case .failed(let reason):
+                        didFail = true
+                        failureReason = reason
+                    }
                 }
             }
         }
@@ -39,7 +49,7 @@ struct PlaybackProgressTrackerTests {
         }
     }
 
-    @Test("Ignoring finish callbacks from a previously tracked player")
+    @Test("Ignoring finish and decode-error callbacks from a previously tracked player")
     func ignoresStaleFinishCallbacks() async throws {
         let tracker = PlaybackProgressTracker()
         let stalePlayer = try StubAudioPlayer()
@@ -51,21 +61,25 @@ struct PlaybackProgressTrackerTests {
         )
         try await Task.sleep(for: .milliseconds(20))
 
-        // A finish from a player that is no longer the tracked one must be ignored.
+        // Callbacks from a player that is no longer the tracked one must be ignored.
         tracker.audioPlayerDidFinishPlaying(stalePlayer, successfully: true)
+        tracker.audioPlayerDidFinishPlaying(stalePlayer, successfully: false)
+        tracker.audioPlayerDecodeErrorDidOccur(stalePlayer, error: NSError(domain: "Test", code: 1))
         try await Task.sleep(for: .milliseconds(20))
         #expect(collector.didFinish == false)
+        #expect(collector.didFail == false)
 
         // The currently tracked player's finish ends the stream.
         tracker.audioPlayerDidFinishPlaying(activePlayer, successfully: true)
         try await waitUntil { collector.didFinish }
         #expect(collector.didFinish)
+        #expect(collector.didFail == false)
 
         consumer.cancel()
     }
 
-    @Test("Ignoring unsuccessful finish callbacks")
-    func ignoresUnsuccessfulFinishCallbacks() async throws {
+    @Test("Unsuccessful finish emits failed instead of finished")
+    func unsuccessfulFinishEmitsFailed() async throws {
         let tracker = PlaybackProgressTracker()
         let player = try StubAudioPlayer()
         let collector = ProgressEventCollector()
@@ -75,15 +89,38 @@ struct PlaybackProgressTrackerTests {
         )
         try await Task.sleep(for: .milliseconds(20))
 
-        // An unsuccessful finish must not end the stream.
         tracker.audioPlayerDidFinishPlaying(player, successfully: false)
-        try await Task.sleep(for: .milliseconds(20))
-        #expect(collector.didFinish == false)
+        try await waitUntil { collector.didFail }
 
-        // A successful finish does.
-        tracker.audioPlayerDidFinishPlaying(player, successfully: true)
-        try await waitUntil { collector.didFinish }
-        #expect(collector.didFinish)
+        #expect(collector.didFail)
+        #expect(collector.didFinish == false)
+        #expect(collector.failureReason == nil)
+
+        consumer.cancel()
+    }
+
+    @Test("Decode error callback emits failed with error description")
+    func decodeErrorEmitsFailedWithReason() async throws {
+        let tracker = PlaybackProgressTracker()
+        let player = try StubAudioPlayer()
+        let collector = ProgressEventCollector()
+
+        let consumer = collector.consume(
+            makeProgressStream(tracker: tracker, player: player)
+        )
+        try await Task.sleep(for: .milliseconds(20))
+
+        let decodeError = NSError(
+            domain: "TestDecode",
+            code: 42,
+            userInfo: [NSLocalizedDescriptionKey: "Corrupted audio frame"]
+        )
+        tracker.audioPlayerDecodeErrorDidOccur(player, error: decodeError)
+        try await waitUntil { collector.didFail }
+
+        #expect(collector.didFail)
+        #expect(collector.didFinish == false)
+        #expect(collector.failureReason == "Corrupted audio frame")
 
         consumer.cancel()
     }
@@ -94,9 +131,6 @@ struct PlaybackProgressTrackerTests {
         let stalePlayer = try StubAudioPlayer()
         let newPlayer = try StubAudioPlayer()
 
-        // Short interval so the stale session's polling loop reliably wakes
-        // up and notices cancellation instead of staying parked awaiting its
-        // first tick for the rest of the test.
         let (staleStream, staleContinuation) = AsyncStream<ProgressEvent>.makeStream()
         let staleTask = Task { @MainActor in
             await tracker.trackProgressStream(
@@ -109,13 +143,9 @@ struct PlaybackProgressTrackerTests {
             for await _ in staleStream {}
         }
 
-        // Let the stale session's synchronous setup run before cancelling it.
         try await Task.sleep(for: .milliseconds(20))
         staleTask.cancel()
 
-        // Replace it immediately, like the controller does when it cancels
-        // the old lifetime task and starts a new one back-to-back with no
-        // await in between.
         let (newStream, newContinuation) = AsyncStream<ProgressEvent>.makeStream()
         let collector = ProgressEventCollector()
         let newConsumer = collector.consume(newStream)
@@ -127,12 +157,8 @@ struct PlaybackProgressTrackerTests {
             )
         }
 
-        // Wait past the stale session's tick interval so its cancelled loop
-        // wakes up and runs its trailing cleanup.
         try await Task.sleep(for: .milliseconds(150))
 
-        // If the stale session's trailing cleanup wiped the tracker's shared
-        // state, this finish callback would be silently dropped.
         tracker.audioPlayerDidFinishPlaying(newPlayer, successfully: true)
         try await waitUntil { collector.didFinish }
         #expect(collector.didFinish)

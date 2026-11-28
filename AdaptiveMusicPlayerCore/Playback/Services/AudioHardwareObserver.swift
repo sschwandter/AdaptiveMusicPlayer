@@ -34,7 +34,7 @@ public final class CoreAudioHardwareObserver: AudioHardwareObserving {
     private let hardwareSystem = AudioHardwareSystem.shared
 
     private var onChange: (@Sendable () -> Void)?
-    private var observedDeviceUID: String?
+    private var observedDeviceID: AudioObjectID?
     private var systemToken: ListenerToken?
     private var deviceToken: ListenerToken?
 
@@ -57,14 +57,14 @@ public final class CoreAudioHardwareObserver: AudioHardwareObserving {
 
         self.systemToken = systemToken
         let defaultDevice = getDefaultAudioDevice()
-        observedDeviceUID = defaultDevice.flatMap(Self.deviceUID)
+        observedDeviceID = defaultDevice?.id
         registerDeviceListenersIfNeeded(for: defaultDevice)
     }
 
     public func stopObserving() {
         unregisterDeviceListeners()
         systemToken = nil
-        observedDeviceUID = nil
+        observedDeviceID = nil
         onChange = nil
     }
 
@@ -83,12 +83,12 @@ public final class CoreAudioHardwareObserver: AudioHardwareObserving {
         }
 
         let defaultDevice = getDefaultAudioDevice()
-        let newDeviceUID = defaultDevice.flatMap(Self.deviceUID)
+        let newDeviceID = defaultDevice?.id
 
-        if observedDeviceUID != newDeviceUID {
+        if defaultDevice == nil || observedDeviceID != newDeviceID {
             unregisterDeviceListeners()
         }
-        observedDeviceUID = newDeviceUID
+        observedDeviceID = newDeviceID
         registerDeviceListenersIfNeeded(for: defaultDevice)
         notifyChange()
     }
@@ -135,10 +135,6 @@ public final class CoreAudioHardwareObserver: AudioHardwareObserving {
         } catch {
             return nil
         }
-    }
-
-    private static func deviceUID(_ device: AudioHardwareDevice) -> String? {
-        try? device.uid
     }
 }
 

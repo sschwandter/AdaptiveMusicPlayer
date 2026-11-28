@@ -111,17 +111,22 @@ public final class AudioSessionManager: AudioSessionManaging {
         let loadedFile = try await fileLoader.load(url: url)
         guard !Task.isCancelled else { throw CancellationError() }
 
-        // 2. Create a temporary player to read sample rate and duration from the data.
-        //    This player is discarded; the caller creates the definitive player on @MainActor.
-        let probePlayer = try AVAudioPlayer(data: loadedFile.data, fileTypeHint: loadedFile.fileExtension)
-        let sampleRate = probePlayer.format.sampleRate
-        let duration = probePlayer.duration
+        // 2. Read native sample rate and duration from file headers via AVAudioFile
+        //    to avoid decoding the full track twice with a throwaway AVAudioPlayer.
+        //    Fall back to probing `loadedFile.data` when the URL isn't backed by an
+        //    on-disk file (e.g., injected in-memory loaders in tests).
+        let (sampleRate, duration) = try Self.probeAudioFormat(
+            url: url,
+            data: loadedFile.data,
+            fileExtension: loadedFile.fileExtension
+        )
 
         // 3. Extract title metadata
         let rawDisplayTitle = await titleReader.readDisplayTitle(
             from: url,
             fallbackFileName: loadedFile.fileName
         )
+        guard !Task.isCancelled else { throw CancellationError() }
         let displayTitle = Self.normalizedDisplayTitle(rawDisplayTitle, fallback: loadedFile.fileName)
 
         // 4. Return Sendable data only — player creation happens on @MainActor
@@ -133,6 +138,23 @@ public final class AudioSessionManager: AudioSessionManaging {
             sampleRate: sampleRate,
             duration: duration
         )
+    }
+
+    private static func probeAudioFormat(
+        url: URL,
+        data: Data,
+        fileExtension: String
+    ) throws -> (sampleRate: Double, duration: Double) {
+        if let audioFile = try? AVAudioFile(forReading: url) {
+            let sampleRate = audioFile.fileFormat.sampleRate
+            if sampleRate > 0 && audioFile.length >= 0 {
+                let duration = Double(audioFile.length) / sampleRate
+                return (sampleRate, duration)
+            }
+        }
+
+        let probePlayer = try AVAudioPlayer(data: data, fileTypeHint: fileExtension)
+        return (probePlayer.format.sampleRate, probePlayer.duration)
     }
 
     private static func normalizedDisplayTitle(_ title: String?, fallback: String) -> String {

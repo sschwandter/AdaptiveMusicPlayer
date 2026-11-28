@@ -400,6 +400,44 @@ struct AudioPlayerStaleLoadReplacementTests {
         #expect(playbackControl.lastPlayIsAtEnd == false)
     }
 
+    @Test("Playback failure event stops lifetime tasks, exits playing, and surfaces an error")
+    func playbackFailureEventExitsPlayingAndSurfacesError() async throws {
+        let trackURL = URL(fileURLWithPath: "/tmp/interrupt.wav")
+        let progressTracker = RecordingPlaybackProgressTracker()
+        let stateStore = AudioPlayerStateStore()
+        let engine = AudioPlaybackEngine(
+            playbackControlOperation: SucceedingPlaybackControlOperation(),
+            sampleRateManager: StubSampleRateManager()
+        )
+        let controller = AudioPlayerSessionController(
+            stateStore: stateStore,
+            engine: engine,
+            trackPreparer: TrackPreparationService(
+                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                    trackURL: Self.loadedData(for: trackURL)
+                ])
+            ),
+            progressTracker: progressTracker,
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+
+        controller.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        controller.send(.togglePlayPause)
+        await controller.waitForCurrentActivity()
+        try await waitUntil { progressTracker.streamContinuation != nil }
+
+        let stopsBeforeFailure = progressTracker.stopCallCount
+        progressTracker.streamContinuation?.yield(.failed("Audio hardware disconnected"))
+        try await waitUntil { !stateStore.isPlaying && stateStore.hasError }
+
+        #expect(progressTracker.stopCallCount > stopsBeforeFailure)
+        #expect(!stateStore.isPlaying)
+        #expect(stateStore.hasError)
+        #expect(stateStore.statusMessage.contains("Audio hardware disconnected"))
+        #expect(stateStore.currentAudioInfo != nil)
+    }
+
     private static let defaultDeviceInfo = AudioDeviceInfo(
         name: "Test Device",
         currentSampleRate: 44_100,

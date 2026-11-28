@@ -26,6 +26,7 @@ struct AudioPlayerSessionState {
     var hardwareSampleRate: Double { hardware.currentSampleRate }
     var hardwareDeviceName: String { hardware.deviceName }
     var supportedHardwareSampleRates: [Double] { hardware.supportedSampleRates }
+    var supportedHardwareSampleRateRanges: [SampleRateRange] { hardware.supportedSampleRateRanges }
     var isLoading: Bool { activity.isActive }
     var isStartingPlayback: Bool { activity == .startingPlayback }
     var isPlaying: Bool { playback.isPlaying }

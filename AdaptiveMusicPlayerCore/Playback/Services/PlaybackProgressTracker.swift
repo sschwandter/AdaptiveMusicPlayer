@@ -20,14 +20,15 @@ public protocol PlaybackProgressTracking {
     ) async
 }
 
-/// Tracks audio playback progress using timer-based polling and delegate for finish detection
+/// Tracks audio playback progress using timer-based polling and delegate callbacks
+/// for normal finish, unsuccessful termination, and decode errors.
 public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, AVAudioPlayerDelegate {
 
     // MARK: - Properties
 
     private var onPlaybackFinished: (() -> Void)?
+    private var onPlaybackFailed: ((String?) -> Void)?
     private weak var trackedPlayer: AVAudioPlayer?
-    private var trackedPlayerID: ObjectIdentifier?
 
     /// Bumped by every `stopTracking()` call. A `trackProgressStream`
     /// invocation whose cancellation is only noticed after a newer session
@@ -41,9 +42,9 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
     public func stopTracking() {
         generation += 1
         onPlaybackFinished = nil
+        onPlaybackFailed = nil
         trackedPlayer?.delegate = nil
         trackedPlayer = nil
-        trackedPlayerID = nil
     }
 
     public func trackProgressStream(
@@ -62,7 +63,6 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         // Weak reference to avoid retention cycles
         weak let weakPlayer = player
         trackedPlayer = player
-        trackedPlayerID = ObjectIdentifier(player)
         player.delegate = self
 
         // Use Timer.publish as an AsyncSequence for modern Swift concurrency
@@ -70,19 +70,26 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
             .autoconnect()
             .values
 
-        // Track if we've already finished to avoid duplicate events
-        var hasFinished = false
+        // Track if we've already terminated to avoid duplicate terminal events
+        var hasTerminated = false
 
         onPlaybackFinished = {
-            guard !hasFinished else { return }
-            hasFinished = true
+            guard !hasTerminated else { return }
+            hasTerminated = true
             continuation.yield(.finished)
+            continuation.finish()
+        }
+
+        onPlaybackFailed = { reason in
+            guard !hasTerminated else { return }
+            hasTerminated = true
+            continuation.yield(.failed(reason))
             continuation.finish()
         }
 
         // Process timer updates
         for await _ in timerSequence {
-            guard !Task.isCancelled, !hasFinished else { break }
+            guard !Task.isCancelled, !hasTerminated else { break }
 
             guard let currentPlayer = weakPlayer else {
                 break
@@ -93,7 +100,7 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
             continuation.yield(.progress(currentTime))
         }
 
-        if !hasFinished {
+        if !hasTerminated {
             continuation.finish()
         }
 
@@ -110,10 +117,25 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         let finishedPlayerID = ObjectIdentifier(player)
 
-        // Delegate is called on arbitrary thread, dispatch to main actor
+        // Delegate is called on an arbitrary thread; hop to main actor and verify
+        // against the still-live `trackedPlayer` so a recycled address cannot match.
         Task { @MainActor in
-            guard flag, finishedPlayerID == trackedPlayerID else { return }
-            onPlaybackFinished?()
+            guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == finishedPlayerID else { return }
+            if flag {
+                onPlaybackFinished?()
+            } else {
+                onPlaybackFailed?(nil)
+            }
+        }
+    }
+
+    public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        let failedPlayerID = ObjectIdentifier(player)
+        let message = error?.localizedDescription
+
+        Task { @MainActor in
+            guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == failedPlayerID else { return }
+            onPlaybackFailed?(message)
         }
     }
 }

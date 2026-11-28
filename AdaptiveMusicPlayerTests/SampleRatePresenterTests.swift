@@ -128,4 +128,25 @@ struct SampleRatePresenterTests {
         #expect(output.banner.style == .error)
         #expect(output.banner.helpText == "Playback failed")
     }
+
+    @Test("Continuous hardware sample-rate ranges support non-standard and hi-res rates")
+    func continuousRangeRecognizesRatesBeyondCommonList() {
+        let output = presenter.build(
+            from: SampleRatePresentationInput(
+                fileSampleRate: 32_000,
+                hardwareSampleRate: 48_000,
+                hardwareDeviceName: "Virtual DAC",
+                supportedHardwareSampleRates: [44_100, 48_000, 96_000, 192_000, 384_000],
+                supportedHardwareSampleRateRanges: [SampleRateRange(minimum: 8_000, maximum: 384_000)],
+                hasError: false,
+                statusMessage: "",
+                isPlaying: false,
+                isAttemptingPlaybackStart: true
+            )
+        )
+
+        #expect(output.banner.title == "Switching")
+        #expect(output.banner.style == .switching)
+        #expect(output.banner.detail == "32 kHz -> 48 kHz")
+    }
 }

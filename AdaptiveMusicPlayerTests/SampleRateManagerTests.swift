@@ -16,10 +16,11 @@ struct SampleRateManagerTests {
         #expect(!SampleRateSupport.isSupported(22_050, by: ranges))
     }
 
-    @Test("Range-backed sample rates expand to common nominal rates")
+    @Test("Range-backed sample rates expand to common nominal rates including 352.8 and 384 kHz")
     func rangeExpansionUsesCommonNominalRates() {
         let discrete = AudioValueRange(mMinimum: 44_100, mMaximum: 44_100)
         let ranged = AudioValueRange(mMinimum: 44_100, mMaximum: 192_000)
+        let hiResRanged = AudioValueRange(mMinimum: 44_100, mMaximum: 384_000)
 
         #expect(
             SampleRateSupport.expandRates(from: discrete) == [44_100]
@@ -28,6 +29,24 @@ struct SampleRateManagerTests {
             SampleRateSupport.expandRates(from: ranged)
                 == [44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
         )
+        #expect(
+            SampleRateSupport.expandRates(from: hiResRanged)
+                == [44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000]
+        )
+    }
+
+    @Test("Discrete range support honors tolerance and clamps drift to the exact device rate")
+    func discreteRangeSupportHonorsToleranceAndClamps() {
+        let discreteRanges = [
+            AudioValueRange(mMinimum: 44_100, mMaximum: 44_100),
+            AudioValueRange(mMinimum: 96_000, mMaximum: 96_000)
+        ]
+
+        #expect(SampleRateSupport.isSupported(44_100.4, by: discreteRanges))
+        #expect(SampleRateSupport.resolvedRate(for: 44_100.4, in: discreteRanges) == 44_100)
+        #expect(SampleRateSupport.resolvedRate(for: 95_999.3, in: discreteRanges) == 96_000)
+        #expect(!SampleRateSupport.isSupported(44_105, by: discreteRanges))
+        #expect(SampleRateSupport.resolvedRate(for: 44_105, in: discreteRanges) == nil)
     }
 
     @Test("SampleRateSupport matches within tolerance")

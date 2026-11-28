@@ -48,6 +48,7 @@ public enum PlaybackError: LocalizedError, Equatable, Sendable {
     case alreadyPlaying
     case notPlaying
     case playbackStartFailed
+    case playbackInterrupted(String?)
     case loadingCancelled
     case loadFailed(String)
     case sampleRateSyncFailed(String)
@@ -64,6 +65,11 @@ public enum PlaybackError: LocalizedError, Equatable, Sendable {
             return "Audio is not playing"
         case .playbackStartFailed:
             return "Failed to start audio playback"
+        case .playbackInterrupted(let message):
+            if let message, !message.isEmpty {
+                return "Playback interrupted: \(message)"
+            }
+            return "Audio playback stopped unexpectedly"
         case .loadingCancelled:
             return "Loading cancelled"
         case .loadFailed(let message):

@@ -2,9 +2,10 @@ import Foundation
 @preconcurrency import AVFoundation
 
 /// Events emitted during playback progress tracking
-public enum ProgressEvent: Sendable {
-    case progress(Double)  // Current playback time
-    case finished          // Playback reached end
+public enum ProgressEvent: Sendable, Equatable {
+    case progress(Double)   // Current playback time
+    case finished           // Playback reached end normally
+    case failed(String?)    // Playback stopped unsuccessfully or hit a decode error
 }
 
 /// Passive, synchronous-commit playback runtime around `AVAudioPlayer`.

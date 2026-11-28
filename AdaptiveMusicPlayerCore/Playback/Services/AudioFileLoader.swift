@@ -42,14 +42,13 @@ public final class SecurityScopedFileLoader: AudioFileLoading {
             }
         }
 
-        // Load file data into memory
+        // Load file data (memory-mapped when safe to avoid full heap copies for large lossless tracks)
         let data: Data
         do {
-            data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch let error as CocoaError where !didAccessScopedResource && error.code == .fileReadNoPermission {
+            throw LoaderError.cannotAccessFile
         } catch {
-            if !didAccessScopedResource {
-                throw LoaderError.cannotAccessFile
-            }
             throw error
         }
 

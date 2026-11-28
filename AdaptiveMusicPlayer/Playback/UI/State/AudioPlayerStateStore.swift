@@ -22,6 +22,7 @@ final class AudioPlayerStateStore {
     var hardwareSampleRate: Double { sessionState.hardwareSampleRate }
     var hardwareDeviceName: String { sessionState.hardwareDeviceName }
     var supportedHardwareSampleRates: [Double] { sessionState.supportedHardwareSampleRates }
+    var supportedHardwareSampleRateRanges: [SampleRateRange] { sessionState.supportedHardwareSampleRateRanges }
     var isLoading: Bool { sessionState.isLoading }
     var isStartingPlayback: Bool { sessionState.isStartingPlayback }
     var isPlaying: Bool { sessionState.isPlaying }
@@ -46,6 +47,7 @@ final class AudioPlayerStateStore {
                 hardwareSampleRate: hardwareSampleRate,
                 hardwareDeviceName: hardwareDeviceName,
                 supportedHardwareSampleRates: supportedHardwareSampleRates,
+                supportedHardwareSampleRateRanges: supportedHardwareSampleRateRanges,
                 hasError: hasError,
                 statusMessage: statusMessage,
                 isPlaying: isPlaying,

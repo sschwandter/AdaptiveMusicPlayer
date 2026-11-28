@@ -22,4 +22,20 @@ struct SecurityScopedFileLoaderTests {
         #expect(loadedFile.fileName == "track.wav")
         #expect(loadedFile.fileExtension == "wav")
     }
+
+    @Test("Missing file preserves the underlying CocoaError instead of masking it as permission denied")
+    func missingFilePreservesUnderlyingError() async {
+        let missingURL = FileManager.default.temporaryDirectory
+            .appending(path: "nonexistent-\(UUID().uuidString).wav")
+        let loader = SecurityScopedFileLoader()
+
+        do {
+            _ = try await loader.load(url: missingURL)
+            Issue.record("Expected loading a missing file to throw.")
+        } catch let error as CocoaError {
+            #expect(error.code == .fileReadNoSuchFile)
+        } catch {
+            Issue.record("Expected CocoaError.fileReadNoSuchFile, got \(error)")
+        }
+    }
 }

@@ -423,6 +423,9 @@ final class AudioPlayerSessionController {
 
                 case .finished:
                     self.handlePlaybackFinished()
+
+                case .failed(let reason):
+                    self.handlePlaybackFailed(reason: reason)
                 }
             }
         }
@@ -441,6 +444,13 @@ final class AudioPlayerSessionController {
         if !loadAdjacentTrack(next: true, autoplay: true) {
             dispatch(.playbackFinished(engine.currentAudioInfo))
         }
+    }
+
+    private func handlePlaybackFailed(reason: String?) {
+        stopPlaybackLifetimeTasks()
+        let preservedAudioInfo = engine.stop()
+        dispatch(.playbackStopped(preservedAudioInfo: preservedAudioInfo))
+        showError(.playbackInterrupted(reason))
     }
 
     // MARK: - Status Presentation

@@ -1,15 +1,47 @@
 import Foundation
 import CoreAudio
 
+public struct SampleRateRange: Sendable, Equatable {
+    public let minimum: Double
+    public let maximum: Double
+
+    public init(minimum: Double, maximum: Double) {
+        self.minimum = minimum
+        self.maximum = maximum
+    }
+
+    public init(_ range: AudioValueRange) {
+        self.minimum = range.mMinimum
+        self.maximum = range.mMaximum
+    }
+
+    public func contains(_ rate: Double, tolerance: Double = SampleRateSupport.tolerance) -> Bool {
+        guard maximum >= minimum else { return false }
+        return rate >= minimum - tolerance && rate <= maximum + tolerance
+    }
+
+    public func clamped(_ rate: Double) -> Double {
+        min(max(rate, minimum), maximum)
+    }
+}
+
 public struct AudioDeviceInfo: Sendable, Equatable {
     public let name: String
     public let currentSampleRate: Double
     public let supportedSampleRates: [Double]
+    public let supportedSampleRateRanges: [SampleRateRange]
 
-    public init(name: String, currentSampleRate: Double, supportedSampleRates: [Double]) {
+    public init(
+        name: String,
+        currentSampleRate: Double,
+        supportedSampleRates: [Double],
+        supportedSampleRateRanges: [SampleRateRange]? = nil
+    ) {
         self.name = name
         self.currentSampleRate = currentSampleRate
         self.supportedSampleRates = supportedSampleRates
+        self.supportedSampleRateRanges = supportedSampleRateRanges
+            ?? supportedSampleRates.map { SampleRateRange(minimum: $0, maximum: $0) }
     }
 }
 
@@ -33,8 +65,8 @@ public enum SampleRateManagerError: LocalizedError, Equatable, Sendable {
 
 public enum SampleRateSupport {
     /// Tolerance in Hz within which two sample rates count as equal. Shared by
-    /// the engine's skip-the-switch decision, the settle loop, and the UI's
-    /// mismatch verdict so all three tell one story.
+    /// range support checks, the engine's skip-the-switch decision, the settle
+    /// loop, and the UI's mismatch verdict so every layer tells one story.
     public static let tolerance: Double = 1.0
 
     public static func matches(_ lhs: Double, _ rhs: Double) -> Bool {
@@ -42,17 +74,36 @@ public enum SampleRateSupport {
     }
 
     public static func isSupported(_ rate: Double, by ranges: [AudioValueRange]) -> Bool {
-        ranges.contains { range in
-            rate >= range.mMinimum && rate <= range.mMaximum
+        resolvedRate(for: rate, in: ranges) != nil
+    }
+
+    public static func isSupported(_ rate: Double, by ranges: [SampleRateRange]) -> Bool {
+        ranges.contains { $0.contains(rate, tolerance: tolerance) }
+    }
+
+    /// Returns the exact rate to request from Core Audio if `rate` falls within
+    /// `tolerance` of any supported range, clamping minor floating-point drift
+    /// onto the range boundary.
+    public static func resolvedRate(for rate: Double, in ranges: [AudioValueRange]) -> Double? {
+        for rawRange in ranges {
+            let range = SampleRateRange(rawRange)
+            if range.contains(rate, tolerance: tolerance) {
+                return range.clamped(rate)
+            }
         }
+        return nil
     }
 
     public static func expandRates(from range: AudioValueRange) -> [Double] {
         guard range.mMaximum >= range.mMinimum else { return [] }
         guard range.mMinimum != range.mMaximum else { return [range.mMinimum] }
 
-        let commonRates = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000].map(Double.init)
-        let inRangeCommonRates = commonRates.filter { isSupported($0, by: [range]) }
+        let commonRates = [
+            44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000
+        ].map(Double.init)
+        let inRangeCommonRates = commonRates.filter {
+            $0 >= range.mMinimum && $0 <= range.mMaximum
+        }
 
         if !inRangeCommonRates.isEmpty {
             return inRangeCommonRates
@@ -61,8 +112,7 @@ public enum SampleRateSupport {
         return [range.mMinimum, range.mMaximum]
     }
 
-    /// Expand device-reported ranges into a deduplicated, sorted rate list —
-    /// the one contract every supported-rates query returns.
+    /// Expand device-reported ranges into a deduplicated, sorted rate list for display.
     public static func normalizedRates(from ranges: [AudioValueRange]) -> [Double] {
         Array(Set(ranges.flatMap(expandRates(from:)))).sorted()
     }
@@ -133,20 +183,21 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
     public func setSampleRate(_ rate: Double) async throws {
         let device = try getDefaultAudioDevice()
 
-        // Check if sample rate is supported FIRST
+        // Check if sample rate is supported FIRST (honoring tolerance and
+        // clamping tiny floating-point drift onto the device's range).
         let supportedRanges = try device.availableNominalSampleRates
-        guard SampleRateSupport.isSupported(rate, by: supportedRanges) else {
+        guard let targetRate = SampleRateSupport.resolvedRate(for: rate, in: supportedRanges) else {
             throw SampleRateManagerError.unsupportedSampleRate(rate: rate)
         }
 
         // Fast path: avoid hardware switch if already at target rate within tolerance
         if let currentRate = try? device.nominalSampleRate,
-           SampleRateSupport.matches(currentRate, rate) {
+           SampleRateSupport.matches(currentRate, targetRate) {
             return
         }
 
-        try device.setNominalSampleRate(rate)
-        try await waitForSampleRateToSettle(rate, on: device)
+        try device.setNominalSampleRate(targetRate)
+        try await waitForSampleRateToSettle(targetRate, on: device)
     }
 
     public func getCurrentDeviceInfo() async -> AudioDeviceInfo? {
@@ -160,14 +211,17 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
             return nil
         }
 
-        let supportedRates = SampleRateSupport.normalizedRates(
-            from: (try? device.availableNominalSampleRates) ?? []
-        )
+        let rawRanges = (try? device.availableNominalSampleRates) ?? []
+        let supportedRates = SampleRateSupport.normalizedRates(from: rawRanges)
+        let supportedRateRanges = rawRanges
+            .filter { $0.mMaximum >= $0.mMinimum }
+            .map(SampleRateRange.init)
 
         return AudioDeviceInfo(
             name: name,
             currentSampleRate: currentSampleRate,
-            supportedSampleRates: supportedRates
+            supportedSampleRates: supportedRates,
+            supportedSampleRateRanges: supportedRateRanges
         )
     }
 

@@ -28,14 +28,14 @@ struct ContentView: View {
         self.player = player
     }
 
-    private var viewState: ContentViewState {
-        player.contentViewState
-    }
-
     var body: some View {
+        // Compute the presentation projection once per body evaluation instead
+        // of rebuilding it dozens of times on every 10 Hz playback tick.
+        let viewState = player.contentViewState
+
         ZStack {
             backgroundView
-            contentStack
+            contentStack(viewState)
         }
         .frame(width: LayoutMetrics.width)
         .dropDestination(for: URL.self) { urls, _ in
@@ -56,9 +56,9 @@ struct ContentView: View {
         // session state because `onChange(of: currentTime)` only fires on
         // changes, which never come while playback is paused or stopped.
         .onAppear {
-            sliderPosition = viewState.currentTime
+            sliderPosition = player.contentViewState.currentTime
         }
-        .focusedSceneValue(\.playbackCommandActions, playbackCommandActions)
+        .focusedSceneValue(\.playbackCommandActions, playbackCommandActions(for: viewState))
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: allowedImportContentTypes,
@@ -79,11 +79,11 @@ struct ContentView: View {
         }
     }
 
-    private var contentStack: some View {
+    private func contentStack(_ viewState: ContentViewState) -> some View {
         VStack(spacing: 18) {
-            headerCard
-            transportSection
-            playlistBrowserCard
+            headerCard(viewState)
+            transportSection(viewState)
+            playlistBrowserCard(viewState)
         }
         .padding(LayoutMetrics.verticalPadding)
     }
@@ -114,8 +114,11 @@ struct ContentView: View {
         .ignoresSafeArea()
     }
 
-    private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 18) {
+    private func headerCard(_ viewState: ContentViewState) -> some View {
+        let displayedTime = displayedPlaybackTime(for: viewState)
+        let sliderUpperBound = viewState.duration > 0 ? viewState.duration : 1
+
+        return VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Adaptive Music Player")
@@ -140,7 +143,7 @@ struct ContentView: View {
                         .font(.system(size: 24, weight: .semibold, design: .rounded))
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        sampleRateBanner
+                        sampleRateBanner(viewState)
 
                         GlassEffectContainer {
                             HStack(spacing: 8) {
@@ -174,7 +177,7 @@ struct ContentView: View {
             }
 
             VStack(spacing: 10) {
-                Slider(value: $sliderPosition, in: 0...max(viewState.duration, 1)) { isEditing in
+                Slider(value: $sliderPosition, in: 0...sliderUpperBound) { isEditing in
                     if isEditing {
                         player.send(.seekStarted)
                     } else {
@@ -182,18 +185,23 @@ struct ContentView: View {
                     }
                 }
                 .tint(.white.opacity(0.95))
-                .onChange(of: viewState.currentTime) { oldValue, newValue in
-                    if !viewState.isSeeking {
+                .onChange(of: viewState.currentTime) { _, newValue in
+                    if !player.contentViewState.isSeeking {
                         sliderPosition = newValue
+                    }
+                }
+                .onChange(of: viewState.isSeeking) { _, isSeeking in
+                    if !isSeeking {
+                        sliderPosition = player.contentViewState.currentTime
                     }
                 }
 
                 HStack {
-                    Label(timeString(displayedPlaybackTime), systemImage: "clock")
+                    Label(timeString(displayedTime), systemImage: "clock")
                         .contentTransition(.numericText())
                     Spacer()
                     HStack(spacing: 10) {
-                        Text(remainingTimeString(currentTime: displayedPlaybackTime, duration: viewState.duration))
+                        Text(remainingTimeString(currentTime: displayedTime, duration: viewState.duration))
                             .foregroundStyle(secondaryTextColor)
                             .contentTransition(.numericText())
                         Text(timeString(viewState.duration))
@@ -211,19 +219,22 @@ struct ContentView: View {
         .background(cardBackground)
     }
 
-    private var sampleRateBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: sampleRateBannerIconName)
+    private func sampleRateBanner(_ viewState: ContentViewState) -> some View {
+        let banner = viewState.sampleRateBanner
+        let foregroundColor = sampleRateBannerForegroundColor(for: banner.style)
+
+        return HStack(spacing: 12) {
+            Image(systemName: banner.iconName)
                 .font(.system(size: 16, weight: .semibold))
                 .frame(width: 18, height: 18)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(sampleRateBannerTitle)
+                Text(banner.title)
                     .font(.caption.weight(.bold))
                     .textCase(.uppercase)
                     .tracking(0.8)
 
-                if let detail = sampleRateBannerDetail {
+                if let detail = banner.detail {
                     Text(detail)
                         .font(.callout.weight(.semibold))
                         .monospacedDigit()
@@ -235,22 +246,22 @@ struct ContentView: View {
             if viewState.isLoading {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(sampleRateBannerForegroundColor)
+                    .tint(foregroundColor)
             }
         }
-        .foregroundStyle(sampleRateBannerForegroundColor)
+        .foregroundStyle(foregroundColor)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(sampleRateBannerBackground)
+        .background(sampleRateBannerBackground(for: banner.style))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(sampleRateBannerBorderColor, lineWidth: 1.5)
+                .strokeBorder(sampleRateBannerBorderColor(for: banner.style), lineWidth: 1.5)
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .help(sampleRateBannerHelpText)
+        .help(banner.helpText)
     }
 
-    private var transportSection: some View {
+    private func transportSection(_ viewState: ContentViewState) -> some View {
         HStack(spacing: 16) {
             GlassEffectContainer {
                 HStack(spacing: 12) {
@@ -322,7 +333,7 @@ struct ContentView: View {
         }
     }
 
-    private var playlistBrowserCard: some View {
+    private func playlistBrowserCard(_ viewState: ContentViewState) -> some View {
         Group {
             if viewState.playlist.isVisible {
                 VStack(alignment: .leading, spacing: 14) {
@@ -340,14 +351,14 @@ struct ContentView: View {
                     }
 
                     ScrollView {
-                        VStack(spacing: LayoutMetrics.playlistTrackSpacing) {
+                        LazyVStack(spacing: LayoutMetrics.playlistTrackSpacing) {
                             ForEach(viewState.playlist.tracks) { track in
-                                playlistTrackRow(track)
+                                playlistTrackRow(track, isPlaying: viewState.isPlaying)
                             }
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .frame(minHeight: playlistMinimumHeight)
+                    .frame(minHeight: playlistMinimumHeight(trackCount: viewState.playlist.tracks.count))
                     .scrollBounceBehavior(.basedOnSize)
                     .scrollIndicators(.automatic)
                 }
@@ -357,9 +368,9 @@ struct ContentView: View {
         }
     }
 
-    private var playlistMinimumHeight: CGFloat {
+    private func playlistMinimumHeight(trackCount: Int) -> CGFloat {
         let visibleTrackCount = min(
-            max(viewState.playlist.tracks.count, 1),
+            max(trackCount, 1),
             LayoutMetrics.playlistMaxVisibleRowCount
         )
         let spacingCount = max(visibleTrackCount - 1, 0)
@@ -389,36 +400,36 @@ struct ContentView: View {
 
     // MARK: - Computed Properties
 
-    private var displayedPlaybackTime: Double {
+    private func displayedPlaybackTime(for viewState: ContentViewState) -> Double {
         viewState.isSeeking ? sliderPosition : viewState.currentTime
     }
 
-    private var playbackCommandActions: PlaybackCommandActions {
+    private func playbackCommandActions(for viewState: ContentViewState) -> PlaybackCommandActions {
         PlaybackCommandActions(
             openFilePicker: { presentImporter(for: .file) },
             openFolderPicker: { presentImporter(for: .folder) },
             togglePlayPause: {
-                guard viewState.transport.canPlayPause else { return }
+                guard player.contentViewState.transport.canPlayPause else { return }
                 player.send(.togglePlayPause)
             },
             stopPlayback: {
-                guard viewState.transport.canStop else { return }
+                guard player.contentViewState.transport.canStop else { return }
                 player.send(.stop)
             },
             skipForward: {
-                guard viewState.transport.canSkip else { return }
+                guard player.contentViewState.transport.canSkip else { return }
                 player.send(.skipForward)
             },
             skipBackward: {
-                guard viewState.transport.canSkip else { return }
+                guard player.contentViewState.transport.canSkip else { return }
                 player.send(.skipBackward)
             },
             playNextTrack: {
-                guard viewState.transport.canPlayNextTrack else { return }
+                guard player.contentViewState.transport.canPlayNextTrack else { return }
                 player.send(.navigatePlaylist(next: true, autoplay: true))
             },
             playPreviousTrack: {
-                guard viewState.transport.canPlayPreviousTrack else { return }
+                guard player.contentViewState.transport.canPlayPreviousTrack else { return }
                 player.send(.navigatePlaylist(next: false, autoplay: true))
             },
             canTogglePlayPause: viewState.transport.canPlayPause,
@@ -490,8 +501,8 @@ struct ContentView: View {
         colorScheme == .dark ? .white.opacity(0.10) : .white.opacity(0.35)
     }
 
-    private var sampleRateBannerForegroundColor: Color {
-        switch viewState.sampleRateBanner.style {
+    private func sampleRateBannerForegroundColor(for style: SampleRateBannerPresentation.Style) -> Color {
+        switch style {
         case .matched:
             return colorScheme == .dark ? Color(red: 0.82, green: 1.0, blue: 0.88) : Color(red: 0.07, green: 0.40, blue: 0.18)
         case .switching, .resampling:
@@ -503,8 +514,8 @@ struct ContentView: View {
         }
     }
 
-    private var sampleRateBannerBorderColor: Color {
-        switch viewState.sampleRateBanner.style {
+    private func sampleRateBannerBorderColor(for style: SampleRateBannerPresentation.Style) -> Color {
+        switch style {
         case .matched:
             return colorScheme == .dark ? .green.opacity(0.55) : .green.opacity(0.35)
         case .switching, .resampling:
@@ -516,13 +527,13 @@ struct ContentView: View {
         }
     }
 
-    private var sampleRateBannerBackground: some View {
+    private func sampleRateBannerBackground(for style: SampleRateBannerPresentation.Style) -> some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .fill(sampleRateBannerFillColor)
+            .fill(sampleRateBannerFillColor(for: style))
     }
 
-    private var sampleRateBannerFillColor: Color {
-        switch viewState.sampleRateBanner.style {
+    private func sampleRateBannerFillColor(for style: SampleRateBannerPresentation.Style) -> Color {
+        switch style {
         case .matched:
             return colorScheme == .dark ? .green.opacity(0.18) : .green.opacity(0.12)
         case .switching, .resampling:
@@ -532,22 +543,6 @@ struct ContentView: View {
         case .idle:
             return colorScheme == .dark ? .white.opacity(0.07) : .white.opacity(0.24)
         }
-    }
-
-    private var sampleRateBannerIconName: String {
-        viewState.sampleRateBanner.iconName
-    }
-
-    private var sampleRateBannerTitle: String {
-        viewState.sampleRateBanner.title
-    }
-
-    private var sampleRateBannerDetail: String? {
-        viewState.sampleRateBanner.detail
-    }
-
-    private var sampleRateBannerHelpText: String {
-        viewState.sampleRateBanner.helpText
     }
 
     // MARK: - Private Methods
@@ -599,7 +594,7 @@ struct ContentView: View {
         }
     }
 
-    private func playlistTrackRow(_ track: PlaylistTrackRow) -> some View {
+    private func playlistTrackRow(_ track: PlaylistTrackRow, isPlaying: Bool) -> some View {
         Button(action: { player.send(.selectPlaylistTrack(index: track.index)) }) {
             HStack(spacing: 12) {
                 Text("\(track.index + 1)")
@@ -622,7 +617,7 @@ struct ContentView: View {
                 Spacer()
 
                 if track.isCurrent {
-                    Image(systemName: viewState.isPlaying ? "speaker.wave.2.fill" : "music.note")
+                    Image(systemName: isPlaying ? "speaker.wave.2.fill" : "music.note")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.cyan)
                 }

@@ -60,6 +60,7 @@ struct HardwarePresentationState {
     var deviceName: String = ""
     var currentSampleRate: Double = 0
     var supportedSampleRates: [Double] = []
+    var supportedSampleRateRanges: [SampleRateRange] = []
 }
 
 struct SampleRateBannerPresentation: Equatable {
