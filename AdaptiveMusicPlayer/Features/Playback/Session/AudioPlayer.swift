@@ -55,6 +55,7 @@ final class AudioPlayer {
         hardwareInfoProvider: AudioHardwareInfoProviding = CoreAudioHardwareInfoProvider(),
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         trackLoader: AudioTrackLoading = AudioTrackLoader(),
+        titleReader: AudioTitleReading = AVAssetAudioTitleReader(),
         finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
     ) {
         let hardwareMonitor = AudioHardwareMonitor(
@@ -66,7 +67,8 @@ final class AudioPlayer {
 
         let resolvedPreparer = trackPreparer ?? TrackPreparationService(
             folderScanner: folderScanner,
-            trackLoader: trackLoader
+            trackLoader: trackLoader,
+            titleReader: titleReader
         )
 
         self.controller = PlaybackController(
@@ -93,5 +95,9 @@ final class AudioPlayer {
 
     func waitForCurrentLoad() async {
         await controller.waitForCurrentActivity()
+    }
+
+    func waitForPlaylistTitleLoading() async {
+        await controller.waitForPlaylistTitleLoading()
     }
 }

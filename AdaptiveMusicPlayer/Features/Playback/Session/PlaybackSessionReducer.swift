@@ -15,6 +15,7 @@ enum PlaybackAction {
         audioInfo: AudioInfo,
         hardwareInfo: AudioDeviceInfo?
     )
+    case trackDisplayTitleLoaded(url: URL, title: String)
     case playbackStarting
     case playbackStartCancelled
     case playbackStarted(audioInfo: AudioInfo, hardwareInfo: AudioDeviceInfo?)
@@ -62,6 +63,12 @@ struct PlaybackSessionReducer {
             nextState.isSeeking = false
             nextState.recordLoadedTrack(audioInfo, for: url)
             applyHardwareInfo(hardwareInfo, to: &nextState)
+
+        case .trackDisplayTitleLoaded(let url, let title):
+            if nextState.activePlaylist?.playlist.tracks.contains(url) == true,
+               nextState.displayTitlesByTrackURL[url] == nil {
+                nextState.displayTitlesByTrackURL[url] = title
+            }
 
         case .playbackStarting:
             nextState.activity = .startingPlayback

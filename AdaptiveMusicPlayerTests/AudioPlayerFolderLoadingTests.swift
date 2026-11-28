@@ -273,4 +273,120 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.playlistTrackPosition == "1 of 1")
         #expect(player.contentViewState.playlist.tracks.count == 1)
     }
+
+    @Test("Playlist track titles load asynchronously after folder load and update incrementally as each arrives")
+    func playlistTrackTitlesLoadAsynchronouslyAndUpdateIncrementally() async throws {
+        let rootFolder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(rootFolder) }
+
+        let firstURL = rootFolder.appending(path: "album/01-first.wav")
+        let secondURL = rootFolder.appending(path: "album/02-second.wav")
+        let thirdURL = rootFolder.appending(path: "album/03-third.wav")
+        try TemporaryFolder.writeWaveFile(at: firstURL)
+        try TemporaryFolder.writeWaveFile(at: secondURL)
+        try TemporaryFolder.writeWaveFile(at: thirdURL)
+
+        let titleReader = ControllablePlaylistTitleReader(titlesByURL: [
+            secondURL: "Second Movement",
+            thirdURL: "Grand Finale"
+        ])
+
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
+            ),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
+                firstURL: LoadedAudioData(
+                    data: WaveData.make(),
+                    fileName: "01-first.wav",
+                    fileExtension: "wav",
+                    displayTitle: "Overture",
+                    sampleRate: 44_100,
+                    duration: 1
+                )
+            ]),
+            titleReader: titleReader
+        )
+
+        player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+
+        // First track is committed and playing immediately while remaining titles are still loading.
+        #expect(player.contentViewState.isPlaying == true)
+        #expect(player.contentViewState.playlist.tracks.map(\.title)
+            == ["Overture", "02-second.wav", "03-third.wav"])
+
+        await titleReader.waitUntilStarted(for: secondURL)
+        await titleReader.waitUntilStarted(for: thirdURL)
+
+        let didObserveSecondTitle = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = player.contentViewState.playlist.tracks
+        } onChange: {
+            didObserveSecondTitle.withLock { $0 = true }
+        }
+
+        // Release only track 2: playlist updates immediately while track 3 still shows filename.
+        await titleReader.release(secondURL)
+        try await waitUntil {
+            player.contentViewState.playlist.tracks.map(\.title)
+                == ["Overture", "Second Movement", "03-third.wav"]
+        }
+        #expect(didObserveSecondTitle.withLock { $0 })
+
+        // Release track 3: playlist updates with the final title.
+        await titleReader.release(thirdURL)
+        await player.waitForPlaylistTitleLoading()
+
+        #expect(player.contentViewState.playlist.tracks.map(\.title)
+            == ["Overture", "Second Movement", "Grand Finale"])
+        player.send(.stop)
+    }
+}
+
+private actor ControllablePlaylistTitleReader: AudioTitleReading {
+    private let titlesByURL: [URL: String]
+    private var startedURLs: Set<URL> = []
+    private var startedWaiters: [URL: [CheckedContinuation<Void, Never>]] = [:]
+    private var pendingGates: [URL: CheckedContinuation<Void, Never>] = [:]
+    private var releasedURLs: Set<URL> = []
+
+    init(titlesByURL: [URL: String]) {
+        self.titlesByURL = Dictionary(
+            uniqueKeysWithValues: titlesByURL.map { (canonicalTestFileURL($0.key), $0.value) }
+        )
+    }
+
+    func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String {
+        let canonical = canonicalTestFileURL(url)
+        startedURLs.insert(canonical)
+        if let waiters = startedWaiters.removeValue(forKey: canonical) {
+            waiters.forEach { $0.resume() }
+        }
+
+        if !releasedURLs.contains(canonical) {
+            await withCheckedContinuation { continuation in
+                pendingGates[canonical] = continuation
+            }
+        }
+
+        return titlesByURL[canonical] ?? fallbackFileName
+    }
+
+    func waitUntilStarted(for url: URL) async {
+        let canonical = canonicalTestFileURL(url)
+        if startedURLs.contains(canonical) { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters[canonical, default: []].append(continuation)
+        }
+    }
+
+    func release(_ url: URL) {
+        let canonical = canonicalTestFileURL(url)
+        releasedURLs.insert(canonical)
+        pendingGates.removeValue(forKey: canonical)?.resume()
+    }
 }

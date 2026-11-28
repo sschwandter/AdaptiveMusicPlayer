@@ -37,6 +37,11 @@ final class PlaybackController {
     private var progressTrackingTask: Task<Void, Never>?
     private var hardwareRefreshTask: Task<Void, Never>?
 
+    // Background playlist title loading scoped to the committed playlist
+    private var playlistTitleLoadingTask: Task<Void, Never>?
+    private var playlistTitleLoadingGeneration: UInt64 = 0
+    private var playlistTitleLoadingTracks: [URL] = []
+
     init(
         stateStore: PlaybackStateStore,
         engine: AudioPlaybackEngine,
@@ -63,8 +68,15 @@ final class PlaybackController {
         }
     }
 
+    func waitForPlaylistTitleLoading() async {
+        while let task = playlistTitleLoadingTask {
+            await task.value
+        }
+    }
+
     deinit {
         activeTransitionTask?.cancel()
+        playlistTitleLoadingTask?.cancel()
         progressTrackingTask?.cancel()
         hardwareRefreshTask?.cancel()
     }
@@ -235,6 +247,7 @@ final class PlaybackController {
                 hardwareInfo: hardwareInfo
             )
         )
+        startPlaylistTitleLoadingIfNeeded(for: scopedPlaylist)
 
         if autoplayOnSuccess {
             dispatch(.playbackStarting)
@@ -448,6 +461,57 @@ final class PlaybackController {
         hardwareRefreshTask?.cancel()
         hardwareRefreshTask = nil
         progressTracker.stopTracking()
+    }
+
+    // MARK: - Playlist Title Loading
+
+    private func startPlaylistTitleLoadingIfNeeded(for scopedPlaylist: ScopedPlaylist) {
+        let tracks = scopedPlaylist.playlist.tracks
+        guard tracks != playlistTitleLoadingTracks else { return }
+
+        cancelPlaylistTitleLoading()
+        playlistTitleLoadingTracks = tracks
+
+        let cachedTitles = stateStore.sessionState.displayTitlesByTrackURL
+        let unresolvedTracks = tracks.filter { cachedTitles[$0] == nil }
+        guard !unresolvedTracks.isEmpty else { return }
+
+        let generation = playlistTitleLoadingGeneration
+        let titleStream = trackPreparer.loadDisplayTitles(for: unresolvedTracks)
+
+        playlistTitleLoadingTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.playlistTitleLoadingGeneration == generation {
+                    self.playlistTitleLoadingTask = nil
+                }
+            }
+
+            for await resolvedTitle in titleStream {
+                guard let self,
+                      self.playlistTitleLoadingGeneration == generation,
+                      !Task.isCancelled else {
+                    return
+                }
+
+                guard self.stateStore.sessionState.displayTitlesByTrackURL[resolvedTitle.url] == nil else {
+                    continue
+                }
+
+                self.dispatch(
+                    .trackDisplayTitleLoaded(
+                        url: resolvedTitle.url,
+                        title: resolvedTitle.title
+                    )
+                )
+            }
+        }
+    }
+
+    private func cancelPlaylistTitleLoading() {
+        playlistTitleLoadingGeneration &+= 1
+        playlistTitleLoadingTask?.cancel()
+        playlistTitleLoadingTask = nil
+        playlistTitleLoadingTracks = []
     }
 
     private func handlePlaybackFinished() {

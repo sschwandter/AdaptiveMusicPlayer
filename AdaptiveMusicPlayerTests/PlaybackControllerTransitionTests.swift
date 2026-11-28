@@ -480,6 +480,124 @@ struct PlaybackControllerTransitionTests {
         player.send(.stop)
     }
 
+    @Test("Replacing a playlist cancels previous playlist title loading and suppresses stale titles")
+    func replacingPlaylistCancelsPreviousTitleLoadingAndSuppressesStaleTitles() async throws {
+        let folderA = try TemporaryFolder.make()
+        let folderB = try TemporaryFolder.make()
+        defer {
+            try? TemporaryFolder.remove(folderA)
+            try? TemporaryFolder.remove(folderB)
+        }
+
+        let trackA1 = folderA.appending(path: "01-a.wav")
+        let trackA2 = folderA.appending(path: "02-a.wav")
+        let trackB1 = folderB.appending(path: "01-b.wav")
+        let trackB2 = folderB.appending(path: "02-b.wav")
+        try TemporaryFolder.writeWaveFile(at: trackA1)
+        try TemporaryFolder.writeWaveFile(at: trackA2)
+        try TemporaryFolder.writeWaveFile(at: trackB1)
+        try TemporaryFolder.writeWaveFile(at: trackB2)
+
+        let titleReader = GatedTransitionTitleReader(titlesByURL: [
+            trackA2: "Stale A2 Title",
+            trackB2: "Fresh B2 Title"
+        ])
+        let stateStore = PlaybackStateStore()
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
+        )
+        let controller = PlaybackController(
+            stateStore: stateStore,
+            engine: engine,
+            trackPreparer: TrackPreparationService(
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
+                    trackA1: Self.loadedData(for: trackA1),
+                    trackA2: Self.loadedData(for: trackA2),
+                    trackB1: Self.loadedData(for: trackB1),
+                    trackB2: Self.loadedData(for: trackB2)
+                ]),
+                titleReader: titleReader
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+
+        controller.send(.loadFolder(url: folderA, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        await titleReader.waitUntilStarted(for: trackA2)
+
+        // Replace with folder B while folder A's title loading is still in flight.
+        controller.send(.loadFolder(url: folderB, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        await titleReader.waitUntilStarted(for: trackB2)
+
+        // Release both: stale A2 must not enter the cache; fresh B2 must populate.
+        await titleReader.release(trackA2)
+        await titleReader.release(trackB2)
+        await controller.waitForPlaylistTitleLoading()
+
+        #expect(stateStore.sessionState.displayTitlesByTrackURL[trackA2] == nil)
+        #expect(
+            stateStore.sessionState.displayTitlesByTrackURL.first(where: {
+                canonicalTestFileURL($0.key) == canonicalTestFileURL(trackB2)
+            })?.value == "Fresh B2 Title"
+        )
+    }
+
+    @Test("Failed replacement load preserves active playlist and allows its title loading to complete")
+    func failedReplacementLoadPreservesInFlightPlaylistTitleLoading() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+
+        let firstTrack = folder.appending(path: "01-first.wav")
+        let secondTrack = folder.appending(path: "02-second.wav")
+        let brokenTrack = URL(fileURLWithPath: "/tmp/broken-replacement.wav")
+        try TemporaryFolder.writeWaveFile(at: firstTrack)
+        try TemporaryFolder.writeWaveFile(at: secondTrack)
+
+        let titleReader = GatedTransitionTitleReader(titlesByURL: [
+            secondTrack: "Preserved Second Title"
+        ])
+        let stateStore = PlaybackStateStore()
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
+        )
+        let controller = PlaybackController(
+            stateStore: stateStore,
+            engine: engine,
+            trackPreparer: TrackPreparationService(
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
+                    firstTrack: Self.loadedData(for: firstTrack),
+                    secondTrack: Self.loadedData(for: secondTrack)
+                ]),
+                titleReader: titleReader
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        await titleReader.waitUntilStarted(for: secondTrack)
+
+        // Attempt to load a broken single file; fails and keeps the folder playlist active.
+        controller.send(.loadFile(url: brokenTrack, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        #expect(stateStore.hasError)
+
+        // Release secondTrack's title read: it should still populate the preserved playlist.
+        await titleReader.release(secondTrack)
+        await controller.waitForPlaylistTitleLoading()
+
+        #expect(
+            stateStore.sessionState.displayTitlesByTrackURL.first(where: {
+                canonicalTestFileURL($0.key) == canonicalTestFileURL(secondTrack)
+            })?.value == "Preserved Second Title"
+        )
+    }
+
     private static let defaultDeviceInfo = AudioDeviceInfo(
         name: "Test Device",
         currentSampleRate: 44_100,
@@ -651,5 +769,49 @@ private final class ToggleableTrackLoader: AudioTrackLoading, @unchecked Sendabl
         }
 
         throw PlaybackError.loadFailed("Unreadable track")
+    }
+}
+
+private actor GatedTransitionTitleReader: AudioTitleReading {
+    private let titlesByURL: [URL: String]
+    private var startedURLs: Set<URL> = []
+    private var startedWaiters: [URL: [CheckedContinuation<Void, Never>]] = [:]
+    private var pendingGates: [URL: CheckedContinuation<Void, Never>] = [:]
+    private var releasedURLs: Set<URL> = []
+
+    init(titlesByURL: [URL: String]) {
+        self.titlesByURL = Dictionary(
+            uniqueKeysWithValues: titlesByURL.map { (canonicalTestFileURL($0.key), $0.value) }
+        )
+    }
+
+    func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String {
+        let canonical = canonicalTestFileURL(url)
+        startedURLs.insert(canonical)
+        if let waiters = startedWaiters.removeValue(forKey: canonical) {
+            waiters.forEach { $0.resume() }
+        }
+
+        if !releasedURLs.contains(canonical) {
+            await withCheckedContinuation { continuation in
+                pendingGates[canonical] = continuation
+            }
+        }
+
+        return titlesByURL[canonical] ?? fallbackFileName
+    }
+
+    func waitUntilStarted(for url: URL) async {
+        let canonical = canonicalTestFileURL(url)
+        if startedURLs.contains(canonical) { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters[canonical, default: []].append(continuation)
+        }
+    }
+
+    func release(_ url: URL) {
+        let canonical = canonicalTestFileURL(url)
+        releasedURLs.insert(canonical)
+        pendingGates.removeValue(forKey: canonical)?.resume()
     }
 }

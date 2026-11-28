@@ -129,7 +129,7 @@ public final class AudioTrackLoader: AudioTrackLoading {
         return (probePlayer.format.sampleRate, probePlayer.duration)
     }
 
-    private static func normalizedDisplayTitle(_ title: String?, fallback: String) -> String {
+    static func normalizedDisplayTitle(_ title: String?, fallback: String) -> String {
         guard let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmedTitle.isEmpty else {
             return fallback

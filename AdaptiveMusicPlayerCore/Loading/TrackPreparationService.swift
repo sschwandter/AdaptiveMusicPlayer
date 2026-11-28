@@ -17,27 +17,44 @@ public enum TrackLoadSource: Sendable {
     }
 }
 
+/// A track display title resolved asynchronously for a playlist entry.
+public struct ResolvedTrackTitle: Equatable, Hashable, Sendable {
+    public let url: URL
+    public let title: String
+
+    public init(url: URL, title: String) {
+        self.url = url
+        self.title = title
+    }
+}
+
 /// Pure, off-main-actor preparation service for playlist resolution and audio data loading.
 /// Never touches active playback or committed session state; cancellation and failure leave
 /// the currently loaded track and playlist completely untouched.
 public protocol TrackPreparing: Sendable {
     func resolvePlaylist(for source: TrackLoadSource) async throws -> ScopedPlaylist
     func loadAudioData(from url: URL) async throws -> LoadedAudioData
+    func loadDisplayTitles(for urls: [URL]) -> AsyncStream<ResolvedTrackTitle>
 }
 
 public struct TrackPreparationService: TrackPreparing {
+    private static let maxConcurrentTitleReads = 4
+
     private let folderScanner: AudioPlaylistFolderScanning
     private let audioFileClassifier: PlayableAudioFileClassifying
     private let trackLoader: AudioTrackLoading
+    private let titleReader: AudioTitleReading
 
     public init(
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         audioFileClassifier: PlayableAudioFileClassifying = UTTypeAudioFileClassifier(),
-        trackLoader: AudioTrackLoading = AudioTrackLoader()
+        trackLoader: AudioTrackLoading = AudioTrackLoader(),
+        titleReader: AudioTitleReading = AVAssetAudioTitleReader()
     ) {
         self.folderScanner = folderScanner
         self.audioFileClassifier = audioFileClassifier
         self.trackLoader = trackLoader
+        self.titleReader = titleReader
     }
 
     public func resolvePlaylist(for source: TrackLoadSource) async throws -> ScopedPlaylist {
@@ -87,6 +104,87 @@ public struct TrackPreparationService: TrackPreparing {
                 throw PlaybackError.loadFailed(error.localizedDescription)
             }
         }
+    }
+
+    public func loadDisplayTitles(for urls: [URL]) -> AsyncStream<ResolvedTrackTitle> {
+        let titleReader = self.titleReader
+        let maxConcurrentReads = Self.maxConcurrentTitleReads
+
+        return AsyncStream { continuation in
+            guard !urls.isEmpty else {
+                continuation.finish()
+                return
+            }
+
+            let workerTask = Task.detached(priority: .utility) {
+                await withTaskGroup(of: ResolvedTrackTitle?.self) { group in
+                    var nextIndex = 0
+                    let initialBatchCount = min(maxConcurrentReads, urls.count)
+
+                    while nextIndex < initialBatchCount {
+                        let url = urls[nextIndex]
+                        nextIndex += 1
+                        group.addTask {
+                            await Self.readNormalizedTitle(from: url, using: titleReader)
+                        }
+                    }
+
+                    for await resolvedTitle in group {
+                        if Task.isCancelled {
+                            group.cancelAll()
+                            break
+                        }
+
+                        if let resolvedTitle {
+                            continuation.yield(resolvedTitle)
+                        }
+
+                        if nextIndex < urls.count {
+                            let url = urls[nextIndex]
+                            nextIndex += 1
+                            group.addTask {
+                                await Self.readNormalizedTitle(from: url, using: titleReader)
+                            }
+                        }
+                    }
+                }
+
+                continuation.finish()
+            }
+
+            continuation.onTermination = { _ in
+                workerTask.cancel()
+            }
+        }
+    }
+
+    private static func readNormalizedTitle(
+        from url: URL,
+        using titleReader: AudioTitleReading
+    ) async -> ResolvedTrackTitle? {
+        guard !Task.isCancelled else { return nil }
+
+        // Open a balanced security scope per file so loose dropped files stay
+        // readable alongside folder-scoped tracks.
+        let didAccessScopedResource = url.startAccessingSecurityScopedResource()
+        defer {
+            if didAccessScopedResource {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let fallbackFileName = url.lastPathComponent
+        let rawTitle = await titleReader.readDisplayTitle(
+            from: url,
+            fallbackFileName: fallbackFileName
+        )
+        guard !Task.isCancelled else { return nil }
+
+        let normalizedTitle = AudioTrackLoader.normalizedDisplayTitle(
+            rawTitle,
+            fallback: fallbackFileName
+        )
+        return ResolvedTrackTitle(url: url, title: normalizedTitle)
     }
 
     private func resolveFolderPlaylist(at url: URL) async throws -> ScopedPlaylist {

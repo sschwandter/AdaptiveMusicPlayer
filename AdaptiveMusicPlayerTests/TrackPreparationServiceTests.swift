@@ -143,6 +143,73 @@ struct TrackPreparationServiceTests {
             try await service.resolvePlaylist(for: .droppedItems([webURL]))
         }
     }
+
+    @Test("Playlist title loading runs off main thread, normalizes blank titles, and streams incrementally")
+    func loadDisplayTitlesStreamsOffMainThreadAndNormalizes() async throws {
+        let fastURL = URL(fileURLWithPath: "/tmp/01-fast.wav")
+        let slowURL = URL(fileURLWithPath: "/tmp/02-slow.wav")
+        let blankURL = URL(fileURLWithPath: "/tmp/03-blank.wav")
+
+        let titleReader = GatedAudioTitleReader(titlesByURL: [
+            fastURL: "  Fast Track  ",
+            slowURL: "Slow Track",
+            blankURL: "   "
+        ])
+        let service = TrackPreparationService(titleReader: titleReader)
+
+        var received: [ResolvedTrackTitle] = []
+        let stream = service.loadDisplayTitles(for: [slowURL, fastURL, blankURL])
+        var iterator = stream.makeAsyncIterator()
+
+        // Release fast and blank while slow stays blocked; both must arrive immediately.
+        await titleReader.waitUntilStarted(for: fastURL)
+        await titleReader.waitUntilStarted(for: blankURL)
+        await titleReader.waitUntilStarted(for: slowURL)
+
+        await titleReader.release(fastURL)
+        await titleReader.release(blankURL)
+
+        let firstTwo = [await iterator.next(), await iterator.next()].compactMap { $0 }
+        received.append(contentsOf: firstTwo)
+
+        #expect(Set(firstTwo) == Set([
+            ResolvedTrackTitle(url: fastURL, title: "Fast Track"),
+            ResolvedTrackTitle(url: blankURL, title: "03-blank.wav")
+        ]))
+
+        // Now release slow track.
+        await titleReader.release(slowURL)
+        if let third = await iterator.next() {
+            received.append(third)
+        }
+        #expect(await iterator.next() == nil)
+        #expect(received.count == 3)
+        #expect(received.last == ResolvedTrackTitle(url: slowURL, title: "Slow Track"))
+        #expect(await titleReader.didRunAnyReadOnMainThread() == false)
+    }
+
+    @Test("Cancelling playlist title stream cancels underlying title reads")
+    func cancellingLoadDisplayTitlesCancelsWorker() async throws {
+        let trackURL = URL(fileURLWithPath: "/tmp/01-blocked.wav")
+        let titleReader = CancellableAudioTitleReader()
+        let service = TrackPreparationService(titleReader: titleReader)
+
+        let consumer = Task {
+            var count = 0
+            for await _ in service.loadDisplayTitles(for: [trackURL]) {
+                count += 1
+            }
+            return count
+        }
+
+        await titleReader.waitUntilStarted()
+        consumer.cancel()
+
+        let yieldedCount = await consumer.value
+        #expect(yieldedCount == 0)
+        await titleReader.waitUntilCancelled()
+        #expect(await titleReader.didObserveCancellation())
+    }
 }
 
 private final class ThreadRecordingFolderScanner: AudioPlaylistFolderScanning, @unchecked Sendable {
@@ -277,5 +344,89 @@ private actor GatedTrackLoader: AudioTrackLoading {
     func release() {
         continuation?.resume()
         continuation = nil
+    }
+}
+
+private actor GatedAudioTitleReader: AudioTitleReading {
+    private let titlesByURL: [URL: String]
+    private var startedURLs: Set<URL> = []
+    private var startedWaiters: [URL: [CheckedContinuation<Void, Never>]] = [:]
+    private var pendingGates: [URL: CheckedContinuation<Void, Never>] = [:]
+    private var releasedURLs: Set<URL> = []
+    private var sawMainThread = false
+
+    init(titlesByURL: [URL: String]) {
+        self.titlesByURL = titlesByURL
+    }
+
+    func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String {
+        if Self.currentThreadIsMain() {
+            sawMainThread = true
+        }
+        startedURLs.insert(url)
+        if let waiters = startedWaiters.removeValue(forKey: url) {
+            waiters.forEach { $0.resume() }
+        }
+
+        if !releasedURLs.contains(url) {
+            await withCheckedContinuation { continuation in
+                pendingGates[url] = continuation
+            }
+        }
+
+        return titlesByURL[url] ?? fallbackFileName
+    }
+
+    func waitUntilStarted(for url: URL) async {
+        if startedURLs.contains(url) { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters[url, default: []].append(continuation)
+        }
+    }
+
+    func release(_ url: URL) {
+        releasedURLs.insert(url)
+        pendingGates.removeValue(forKey: url)?.resume()
+    }
+
+    func didRunAnyReadOnMainThread() -> Bool {
+        sawMainThread
+    }
+
+    private nonisolated static func currentThreadIsMain() -> Bool {
+        Thread.isMainThread
+    }
+}
+
+private actor CancellableAudioTitleReader: AudioTitleReading {
+    private var started = false
+    private var observedCancellation = false
+    private var cancellationWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String {
+        started = true
+        do {
+            try await Task.sleep(for: .seconds(5))
+        } catch is CancellationError {
+            observedCancellation = true
+            cancellationWaiters.forEach { $0.resume() }
+            cancellationWaiters.removeAll()
+        } catch {}
+        return fallbackFileName
+    }
+
+    func waitUntilStarted() async {
+        while !started {
+            await Task.yield()
+        }
+    }
+
+    func waitUntilCancelled() async {
+        guard !observedCancellation else { return }
+        await withCheckedContinuation { cancellationWaiters.append($0) }
+    }
+
+    func didObserveCancellation() -> Bool {
+        observedCancellation
     }
 }

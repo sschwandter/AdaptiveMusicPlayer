@@ -97,6 +97,42 @@ struct PlaybackSessionReducerTests {
         #expect(reducedAudioInfo.displayTitle == "Kept Title")
     }
 
+    @Test("trackDisplayTitleLoaded populates active playlist tracks without overwriting existing or stale entries")
+    func trackDisplayTitleLoadedHandlesActiveExistingAndStaleTracks() throws {
+        let firstURL = URL(fileURLWithPath: "/tmp/01-first.wav")
+        let secondURL = URL(fileURLWithPath: "/tmp/02-second.wav")
+        let staleURL = URL(fileURLWithPath: "/tmp/99-stale.wav")
+        let playlist = try #require(
+            ScopedPlaylist.folderPlaylist(tracks: [firstURL, secondURL], folderAccesses: [])
+        )
+
+        var state = PlaybackSessionState(
+            playlist: PlaylistPresentationState(activePlaylist: playlist)
+        )
+        state.displayTitlesByTrackURL[firstURL] = "Committed Title"
+
+        // Active unresolved track is populated.
+        let populated = reducer.reduce(
+            state: state,
+            action: .trackDisplayTitleLoaded(url: secondURL, title: "Loaded Metadata Title")
+        )
+        #expect(populated.displayTitlesByTrackURL[secondURL] == "Loaded Metadata Title")
+
+        // Already-populated track is not overwritten.
+        let preserved = reducer.reduce(
+            state: populated,
+            action: .trackDisplayTitleLoaded(url: firstURL, title: "Late Background Title")
+        )
+        #expect(preserved.displayTitlesByTrackURL[firstURL] == "Committed Title")
+
+        // Stale URL outside active playlist is ignored.
+        let ignoredStale = reducer.reduce(
+            state: preserved,
+            action: .trackDisplayTitleLoaded(url: staleURL, title: "Stale Title")
+        )
+        #expect(ignoredStale.displayTitlesByTrackURL[staleURL] == nil)
+    }
+
     @Test("playback lifecycle actions set expected states")
     func playbackLifecycleActions() {
         let audioInfo = AudioInfo(
