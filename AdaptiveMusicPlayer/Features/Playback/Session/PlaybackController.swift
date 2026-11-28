@@ -23,11 +23,14 @@ final class PlaybackController {
     private let playbackLifetime: PlaybackLifetime
     private let fetchHardwareInfo: @MainActor () async -> AudioDeviceInfo?
     private let revealInFinder: @MainActor (URL) -> Void
+    private let startupFolderStore: StartupFolderStore?
 
     // Single replaceable async transition slot (load / playback startup)
     private var activeTransitionTask: Task<Void, Never>?
     private var transitionGeneration: UInt64 = 0
     private var activeTransitionAutoplays = false
+
+    private var activeStartupFolderURL: URL?
 
     init(
         stateStore: PlaybackStateStore,
@@ -35,7 +38,8 @@ final class PlaybackController {
         trackPreparer: TrackPreparing = TrackPreparationService(),
         progressTracker: PlaybackProgressTracking,
         fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo?,
-        revealInFinder: @escaping @MainActor (URL) -> Void = { _ in }
+        revealInFinder: @escaping @MainActor (URL) -> Void = { _ in },
+        startupFolderStore: StartupFolderStore? = nil
     ) {
         self.stateStore = stateStore
         self.engine = engine
@@ -48,6 +52,7 @@ final class PlaybackController {
         )
         self.fetchHardwareInfo = fetchHardwareInfo
         self.revealInFinder = revealInFinder
+        self.startupFolderStore = startupFolderStore
     }
 
     var isStartingPlayback: Bool {
@@ -74,6 +79,8 @@ final class PlaybackController {
             loadFile(url: url, importerDismissalDelay: importerDismissalDelay)
         case .loadFolder(let url, let importerDismissalDelay):
             loadFolder(url: url, importerDismissalDelay: importerDismissalDelay)
+        case .loadStartupFolder:
+            loadStartupFolder()
         case .loadDroppedItems(let urls):
             loadDroppedItems(urls: urls)
         case .reportFileSelectionError(let message):
@@ -123,6 +130,25 @@ final class PlaybackController {
         )
     }
 
+    private func loadStartupFolder() {
+        guard let startupFolderStore else { return }
+
+        switch startupFolderStore.resolveStartupFolder() {
+        case .notConfigured:
+            return
+        case .unavailable(let message):
+            dispatch(.failed(.loadFailed(message)))
+        case .resolved(let folderURL, let preferredTrackRelativePath):
+            startLoadTransition(
+                source: .folder(folderURL, preferredTrackRelativePath: preferredTrackRelativePath),
+                initialPhase: .scanningFolder,
+                importerDismissalDelay: .zero,
+                trigger: .startupFolder,
+                startupFolderURL: folderURL
+            )
+        }
+    }
+
     private func loadDroppedItems(urls: [URL]) {
         startLoadTransition(
             source: .droppedItems(urls),
@@ -168,7 +194,8 @@ final class PlaybackController {
         source: TrackLoadSource,
         initialPhase: PlaybackLoadPhase,
         importerDismissalDelay: Duration,
-        trigger: PlaybackLoadTrigger
+        trigger: PlaybackLoadTrigger,
+        startupFolderURL: URL? = nil
     ) {
         let autoplayOnSuccess = PlaybackPolicy.shouldAutoplay(
             for: trigger,
@@ -207,13 +234,21 @@ final class PlaybackController {
                     let hardware = await fetchHardwareInfo()
                     guard let self, self.isCurrentTransition(generation) else { return }
                     info = try self.commitLoad(candidate, source: source, audioData: data, hardwareInfo: hardware)
+                    self.updateStartupFolderTrackMemory(
+                        for: trigger,
+                        committedTrackURL: candidate.currentTrackURL,
+                        startupFolderURL: startupFolderURL
+                    )
                     break
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
                     guard source.requiresFolderScan, playlist.trackCount > 1 else { throw error }
-                    guard let next = candidate.movingToNextTrack() else {
+                    // A remembered track can start anywhere. Wrap once and try each entry at most once.
+                    let nextIndex = (candidate.currentIndex + 1) % playlist.trackCount
+                    guard nextIndex != playlist.currentIndex,
+                          let next = candidate.movingToTrack(at: nextIndex) else {
                         throw PlaybackError.loadFailed("None of the \(playlist.trackCount) tracks could be opened.")
                     }
                     candidate = next
@@ -257,6 +292,29 @@ final class PlaybackController {
             titleLoader.refresh(for: scopedPlaylist.playlist.tracks)
         }
         return audioInfo
+    }
+
+    private func updateStartupFolderTrackMemory(
+        for trigger: PlaybackLoadTrigger,
+        committedTrackURL: URL,
+        startupFolderURL: URL?
+    ) {
+        switch trigger {
+        case .startupFolder:
+            activeStartupFolderURL = startupFolderURL
+            if let startupFolderURL {
+                startupFolderStore?.recordActiveStartupTrack(committedTrackURL, in: startupFolderURL)
+            }
+
+        case .navigatePlaylist, .selectPlaylistTrack, .trackFinished:
+            if let activeStartupFolderURL {
+                startupFolderStore?.recordActiveStartupTrack(committedTrackURL, in: activeStartupFolderURL)
+            }
+
+        case .openFile, .openFolder, .dropItems:
+            activeStartupFolderURL = nil
+            startupFolderStore?.clearLastPlayedTrack()
+        }
     }
 
     // MARK: - Playback Control
