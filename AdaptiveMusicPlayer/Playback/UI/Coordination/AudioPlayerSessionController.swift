@@ -90,15 +90,10 @@ final class AudioPlayerSessionController {
             skipForward()
         case .skipBackward:
             skipBackward()
-        case .navigatePlaylist(let next, let autoplay):
-            _ = loadAdjacentTrack(next: next, autoplay: autoplay)
+        case .navigatePlaylist(let next):
+            _ = loadAdjacentTrack(next: next, trigger: .navigatePlaylist)
         case .selectPlaylistTrack(let index):
-            selectPlaylistTrack(
-                at: index,
-                shouldAutoplay: stateStore.isPlaying
-                    || stateStore.isStartingPlayback
-                    || activeTransitionAutoplays
-            )
+            selectPlaylistTrack(at: index)
         case .revealCurrentTrackInFinder:
             // Handled by AudioPlayer before reaching the controller.
             break
@@ -117,7 +112,7 @@ final class AudioPlayerSessionController {
             source: .file(url),
             initialPhase: .loadingTrack(pendingSession),
             importerDismissalDelay: importerDismissalDelay,
-            autoplayOnSuccess: false
+            trigger: .openFile
         )
     }
 
@@ -126,7 +121,7 @@ final class AudioPlayerSessionController {
             source: .folder(url),
             initialPhase: .scanningFolder,
             importerDismissalDelay: importerDismissalDelay,
-            autoplayOnSuccess: false
+            trigger: .openFolder
         )
     }
 
@@ -135,12 +130,12 @@ final class AudioPlayerSessionController {
             source: .droppedItems(urls),
             initialPhase: .scanningFolder,
             importerDismissalDelay: .zero,
-            autoplayOnSuccess: true
+            trigger: .dropItems
         )
     }
 
     @discardableResult
-    private func loadAdjacentTrack(next: Bool, autoplay: Bool = false) -> Bool {
+    private func loadAdjacentTrack(next: Bool, trigger: PlaybackLoadTrigger) -> Bool {
         guard let playlistSession = stateStore.playlistSession else { return false }
 
         let nextPlaylistSession = next
@@ -153,12 +148,12 @@ final class AudioPlayerSessionController {
             source: .playlistTrack(nextPlaylistSession),
             initialPhase: .loadingTrack(nextPlaylistSession),
             importerDismissalDelay: .zero,
-            autoplayOnSuccess: autoplay
+            trigger: trigger
         )
         return true
     }
 
-    private func selectPlaylistTrack(at index: Int, shouldAutoplay: Bool) {
+    private func selectPlaylistTrack(at index: Int) {
         guard let playlistSession = stateStore.playlistSession,
               (playlistSession.currentIndex != index || stateStore.isLoading),
               let nextPlaylistSession = playlistSession.movingToTrack(at: index) else { return }
@@ -167,7 +162,7 @@ final class AudioPlayerSessionController {
             source: .playlistTrack(nextPlaylistSession),
             initialPhase: .loadingTrack(nextPlaylistSession),
             importerDismissalDelay: .zero,
-            autoplayOnSuccess: shouldAutoplay
+            trigger: .selectPlaylistTrack
         )
     }
 
@@ -175,8 +170,12 @@ final class AudioPlayerSessionController {
         source: TrackLoadSource,
         initialPhase: AudioPlayerLoadPhase,
         importerDismissalDelay: Duration,
-        autoplayOnSuccess: Bool
+        trigger: PlaybackLoadTrigger
     ) {
+        let autoplayOnSuccess = PlaybackPolicy.shouldAutoplay(
+            for: trigger,
+            hasActivePlaybackIntent: hasActivePlaybackIntent
+        )
         let generation = beginTransition(autoplays: autoplayOnSuccess)
         _ = engine.stop()
         stopPlaybackLifetimeTasks()
@@ -191,6 +190,12 @@ final class AudioPlayerSessionController {
                 generation: generation
             )
         }
+    }
+
+    private var hasActivePlaybackIntent: Bool {
+        stateStore.isPlaying
+            || stateStore.isStartingPlayback
+            || activeTransitionAutoplays
     }
 
     private func performLoad(
@@ -441,7 +446,7 @@ final class AudioPlayerSessionController {
 
     private func handlePlaybackFinished() {
         stopPlaybackLifetimeTasks()
-        if !loadAdjacentTrack(next: true, autoplay: true) {
+        if !loadAdjacentTrack(next: true, trigger: .trackFinished) {
             dispatch(.playbackFinished(engine.currentAudioInfo))
         }
     }

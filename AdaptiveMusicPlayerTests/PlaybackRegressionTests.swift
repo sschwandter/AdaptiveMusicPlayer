@@ -17,6 +17,8 @@ struct PlaybackRegressionTests {
         )
         controller.send(.loadFile(url: trackURL("first"), importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
+        controller.send(.stop)
+        let playCountBeforeRestart = operation.playCount
 
         gate.armed = true
         controller.send(.togglePlayPause)
@@ -29,7 +31,7 @@ struct PlaybackRegressionTests {
 
         #expect(!state.isPlaying)
         #expect(!controller.isStartingPlayback)
-        #expect(operation.playCount == 0)
+        #expect(operation.playCount == playCountBeforeRestart)
         #expect(state.statusMessage == "Paused")
         controller.send(.stop)
     }
@@ -40,6 +42,7 @@ struct PlaybackRegressionTests {
         let (controller, state) = makeController(fetchHardwareInfo: { await gate.fetch() })
         controller.send(.loadFile(url: trackURL("first"), importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
+        controller.send(.stop)
 
         gate.armed = true
         controller.send(.togglePlayPause)
@@ -64,8 +67,6 @@ struct PlaybackRegressionTests {
         await loader.waitUntilBlocked()
 
         controller.send(.loadFile(url: trackURL("good"), importerDismissalDelay: .zero))
-        await controller.waitForCurrentActivity()
-        controller.send(.togglePlayPause)
         await controller.waitForCurrentActivity()
         #expect(state.isPlaying)
 
@@ -146,8 +147,6 @@ struct PlaybackRegressionTests {
 
         controller.send(.loadFile(url: url, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
-        controller.send(.togglePlayPause)
-        await controller.waitForCurrentActivity()
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         progressTracker.streamContinuation?.yield(.finished)
@@ -206,8 +205,6 @@ struct PlaybackRegressionTests {
         )
         player.send(.loadFile(url: trackURL("good"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
 
         #expect(player.contentViewState.isPlaying)
         #expect(player.contentViewState.sampleRateBanner.title == "Resampling")
@@ -225,8 +222,6 @@ struct PlaybackRegressionTests {
             scanner: DelayedFolderScanner(delay: 0, tracks: tracks)
         )
         controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
-        await controller.waitForCurrentActivity()
-        controller.send(.togglePlayPause)
         await controller.waitForCurrentActivity()
         #expect(state.isPlaying)
 

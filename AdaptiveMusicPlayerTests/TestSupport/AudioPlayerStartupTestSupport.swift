@@ -6,6 +6,7 @@ import Testing
 @MainActor
 struct StartupTestContext {
     let player: AudioPlayer
+    let playbackControl: RecordingPlaybackControlOperation
     let firstURL: URL
     let secondURL: URL?
 
@@ -41,8 +42,11 @@ struct StartupTestContext {
             )
         }
 
+        let playbackControl = RecordingPlaybackControlOperation()
+        self.playbackControl = playbackControl
         player = AudioPlayer(
             engine: AudioPlaybackEngine(
+                playbackControlOperation: playbackControl,
                 syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: syncDelay),
                 sampleRateManager: StubSampleRateManager()
             ),
@@ -55,6 +59,7 @@ struct StartupTestContext {
     func loadFirstFile() async {
         player.send(.loadFile(url: firstURL, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
     }
 
     func settleStartup(after delay: Duration? = nil) async throws {

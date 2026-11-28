@@ -12,7 +12,7 @@ enum AudioPlayerCommand {
     case seek(to: Double)
     case skipForward
     case skipBackward
-    case navigatePlaylist(next: Bool, autoplay: Bool)
+    case navigatePlaylist(next: Bool)
     case selectPlaylistTrack(index: Int)
     case revealCurrentTrackInFinder
     case setVolume(Double)

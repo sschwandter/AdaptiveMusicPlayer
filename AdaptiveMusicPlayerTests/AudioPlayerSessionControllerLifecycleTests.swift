@@ -34,8 +34,6 @@ struct AudioPlayerSessionControllerLifecycleTests {
                 importerDismissalDelay: .zero
             ))
             await controller.waitForCurrentActivity()
-            controller.send(.togglePlayPause)
-            await controller.waitForCurrentActivity()
 
             #expect(stateStore.isPlaying)
         }

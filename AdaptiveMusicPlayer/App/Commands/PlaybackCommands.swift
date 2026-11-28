@@ -71,14 +71,14 @@ struct PlaybackCommands: Commands {
 
             Button("Previous Track") {
                 guard player.commandCapabilities.canPlayPreviousTrack else { return }
-                player.send(.navigatePlaylist(next: false, autoplay: true))
+                player.send(.navigatePlaylist(next: false))
             }
             .keyboardShortcut(.leftArrow, modifiers: .command)
             .disabled(!capabilities.canPlayPreviousTrack)
 
             Button("Next Track") {
                 guard player.commandCapabilities.canPlayNextTrack else { return }
-                player.send(.navigatePlaylist(next: true, autoplay: true))
+                player.send(.navigatePlaylist(next: true))
             }
             .keyboardShortcut(.rightArrow, modifiers: .command)
             .disabled(!capabilities.canPlayNextTrack)

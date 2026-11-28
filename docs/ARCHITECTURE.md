@@ -82,8 +82,10 @@ The project is organized by feature area under `Playback/`, with a small app she
 
 - `AdaptiveMusicPlayer/Playback/UI/Coordination/AudioPlayerSessionController.swift`
   Central app-level orchestrator for loading, playlist navigation, playback commands, sample-rate startup, progress tracking, and periodic hardware refresh. Owns one replaceable async transition slot (`activeTransitionTask` + `transitionGeneration`) so loads and playback starts are mutually exclusive and stale async work cannot commit.
+- `AdaptiveMusicPlayer/Playback/UI/Coordination/PlaybackPolicy.swift`
+  Centralizes app-level playback behavior rules (currently unified autoplay decisions across file loads, folder loads, drops, playlist navigation, playlist row selection, and natural track finish), keeping `AudioPlayerCommand` limited to pure user intent.
 
-App-level playback rules and state live solely in `AudioPlayerSessionController` and `AudioPlayerSessionState`. `AudioPlaybackEngine` does not maintain a second playback state machine or push event stream.
+App-level playback rules and state live solely in `AudioPlayerSessionController`, `PlaybackPolicy`, and `AudioPlayerSessionState`. `AudioPlaybackEngine` does not maintain a second playback state machine or push event stream.
 
 ### UI State And Presentation
 
@@ -174,6 +176,7 @@ While actively playing, `AudioPlayerSessionController` runs two lifetime tasks t
 ## Design Principles
 
 - Views send commands; they should not own playback rules.
+- `PlaybackPolicy` owns app-level playback behavior rules (such as autoplay triggers) so behavioral features and future preferences have one explicit home.
 - `AudioPlayerSessionState` is the sole authoritative playback & UI state.
 - Reducer-style synchronous transitions are the only way to update session state.
 - `AudioPlayerSessionController` owns app-level orchestration and the single replaceable async transition slot.
@@ -194,6 +197,7 @@ The unit tests currently cover:
 
 - `AudioPlayer` end-to-end workflows, synchronous volume, and observation updates
 - `AudioPlayerSessionController` transition races, stale load/startup suppression, failure preservation, autoplay, seeking from finished, and controller deallocation
+- `PlaybackPolicy` autoplay rules across external loads, playlist navigation, playlist selection, and track finish
 - `TrackPreparationService` off-main-actor scanning/loading/classification, cancellation, drop deduplication, and non-file URL filtering
 - `AudioPlayerSessionReducer` and session-state transitions
 - `AudioPlaybackEngine` synchronous install/control/volume and stateless sample-rate sync

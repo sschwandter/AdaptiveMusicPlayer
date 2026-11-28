@@ -68,8 +68,7 @@ struct AudioPlayerTests {
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
+        #expect(player.contentViewState.isPlaying)
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         // Start seeking
@@ -130,8 +129,6 @@ struct AudioPlayerTests {
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
         try await waitUntil(timeout: .milliseconds(500)) {
             player.contentViewState.isPlaying && progressTracker.streamContinuation != nil
         }
@@ -160,8 +157,6 @@ struct AudioPlayerTests {
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
-        await player.waitForCurrentLoad()
-        player.send(.togglePlayPause)
         await player.waitForCurrentLoad()
         try await waitUntil(timeout: .milliseconds(500)) {
             player.contentViewState.isPlaying && progressTracker.streamContinuation != nil
@@ -205,8 +200,6 @@ struct AudioPlayerTests {
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
-        await player.waitForCurrentLoad()
-        player.send(.togglePlayPause)
         await player.waitForCurrentLoad()
 
         try await waitUntil { progressTracker.streamContinuation != nil }
@@ -328,7 +321,7 @@ struct AudioPlayerTests {
         #expect(context.player.contentViewState.hasLoadedFile == true)
     }
 
-    @Test("Loading a new file cancels a pending playback start for the previous file")
+    @Test("Loading a new file cancels a pending playback start for the previous file and auto-starts the new file")
     func loadingNewFileCancelsPendingPlaybackStart() async throws {
         let context = try StartupTestContext(
             firstURL: URL(fileURLWithPath: "/tmp/first.wav"),
@@ -338,20 +331,25 @@ struct AudioPlayerTests {
             syncDelay: .milliseconds(200)
         )
         await context.loadFirstFile()
+        let playCountBeforeRestart = context.playbackControl.playCount
 
         context.player.send(.togglePlayPause)
         context.player.send(.loadFile(url: try #require(context.secondURL), importerDismissalDelay: .zero))
         try await context.settleStartup(after: .milliseconds(400))
 
         #expect(context.player.contentViewState.currentTrackTitle == "second.wav")
-        #expect(context.player.contentViewState.isPlaying == false)
+        #expect(context.player.contentViewState.isPlaying == true)
         #expect(context.player.contentViewState.hasLoadedFile == true)
+        #expect(context.playbackControl.playCount == playCountBeforeRestart + 1)
     }
 
     @Test("Main display uses metadata title when available")
     func displayTitleUsesResolvedMetadataTitle() async {
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             loadFileOperation: StubLoadFileOperation(
@@ -371,7 +369,10 @@ struct AudioPlayerTests {
         let finderItemRevealer = RecordingFinderItemRevealer()
         let url = URL(fileURLWithPath: "/tmp/tagged-song.mp3")
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             loadFileOperation: StubLoadFileOperation(
@@ -403,7 +404,10 @@ struct AudioPlayerTests {
 
         let finderItemRevealer = RecordingFinderItemRevealer()
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
@@ -442,7 +446,10 @@ struct AudioPlayerTests {
     @Test("Sample-rate banner shows matched state when hardware matches the file")
     func sampleRateBannerMatchedState() async {
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
@@ -456,10 +463,13 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.sampleRateBanner.style == .matched)
     }
 
-    @Test("Sample-rate banner stays neutral before playback starts when a supported mismatch exists")
+    @Test("Sample-rate banner stays neutral when stopped and a supported mismatch exists")
     func sampleRateBannerNeutralStateBeforeSupportedMismatchPlayback() async {
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(
                 deviceInfo: AudioDeviceInfo(
@@ -473,6 +483,7 @@ struct AudioPlayerTests {
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/switching.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
 
         #expect(player.contentViewState.sampleRateBanner.title == "Ready")
         #expect(player.contentViewState.sampleRateBanner.detail == "96 kHz")
@@ -483,6 +494,7 @@ struct AudioPlayerTests {
     func sampleRateBannerSwitchingStateDuringStartup() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
                 syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: .milliseconds(200)),
                 sampleRateManager: StubSampleRateManager()
             ),
@@ -498,6 +510,7 @@ struct AudioPlayerTests {
         )
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/startup-switching.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
 
         player.send(.togglePlayPause)
 
@@ -506,7 +519,7 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.sampleRateBanner.style == .switching)
     }
 
-    @Test("Sample-rate banner shows ready before playback and unsupported once playing when device cannot match")
+    @Test("Sample-rate banner shows unsupported while playing and ready once stopped when device cannot match")
     func sampleRateBannerUnsupportedState() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
@@ -521,17 +534,16 @@ struct AudioPlayerTests {
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/unsupported.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
 
-        #expect(player.contentViewState.sampleRateBanner.title == "Ready")
-        #expect(player.contentViewState.sampleRateBanner.detail == "96 kHz")
-        #expect(player.contentViewState.sampleRateBanner.style == .idle)
-
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
-
         #expect(player.contentViewState.isPlaying)
         #expect(player.contentViewState.sampleRateBanner.title == "Unsupported Rate")
         #expect(player.contentViewState.sampleRateBanner.detail == "96 kHz -> 44.1 kHz")
         #expect(player.contentViewState.sampleRateBanner.style == .unsupported)
+
+        player.send(.stop)
+
+        #expect(player.contentViewState.sampleRateBanner.title == "Ready")
+        #expect(player.contentViewState.sampleRateBanner.detail == "96 kHz")
+        #expect(player.contentViewState.sampleRateBanner.style == .idle)
     }
 
     @Test("Selecting a playlist track during startup preserves autoplay intent")
@@ -560,6 +572,7 @@ struct AudioPlayerTests {
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
 
         player.send(.togglePlayPause)
         player.send(.selectPlaylistTrack(index: 1))
@@ -583,9 +596,6 @@ struct AudioPlayerTests {
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/failing.wav"), importerDismissalDelay: .zero))
-        await player.waitForCurrentLoad()
-
-        player.send(.togglePlayPause)
         await player.waitForCurrentLoad()
 
         #expect(player.contentViewState.hasLoadedFile)

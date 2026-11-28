@@ -9,7 +9,7 @@ import os
 @MainActor
 struct AudioPlayerFolderLoadingTests {
 
-    @Test("Loading a folder builds a playable playlist from discovered files")
+    @Test("Loading a folder builds a playable playlist from discovered files and auto-starts")
     func loadFolderBuildsPlaylist() async throws {
         let rootFolder = try TemporaryFolder.make()
         defer { try? TemporaryFolder.remove(rootFolder) }
@@ -18,7 +18,10 @@ struct AudioPlayerFolderLoadingTests {
         try TemporaryFolder.writeWaveFile(at: fileURL)
 
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
         )
@@ -30,6 +33,8 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.playlistTrackPosition == "1 of 1")
         #expect(player.contentViewState.hasLoadedFile == true)
         #expect(player.contentViewState.isLoading == false)
+        #expect(player.contentViewState.isPlaying == true)
+        player.send(.stop)
     }
 
     @Test("Moving to the next playlist track starts playback automatically")
@@ -51,14 +56,17 @@ struct AudioPlayerFolderLoadingTests {
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
+        #expect(player.contentViewState.isPlaying == false)
 
-        player.send(.navigatePlaylist(next: true, autoplay: true))
+        player.send(.navigatePlaylist(next: true))
         await player.waitForCurrentLoad()
 
         #expect(player.contentViewState.currentTrackTitle == "02-second.wav")
         #expect(player.contentViewState.playlistTrackPosition == "2 of 2")
         #expect(player.contentViewState.isPlaying == true)
         #expect(player.contentViewState.hasLoadedFile == true)
+        player.send(.stop)
     }
 
     @Test("Dropped file and folder combine into one deduplicated sorted playlist that replaces the old one and autoplays")
@@ -158,7 +166,10 @@ struct AudioPlayerFolderLoadingTests {
         try TemporaryFolder.writeWaveFile(at: secondURL)
 
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
@@ -195,6 +206,8 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.playlist.tracks.count == 2)
         #expect(player.contentViewState.playlist.tracks.last?.isCurrent == true)
         #expect(player.contentViewState.playlist.tracks.last?.title == "Finale")
+        #expect(player.contentViewState.isPlaying == true)
+        player.send(.stop)
     }
 
     @Test("Cancelling a folder scan does not leave stale loading UI")
@@ -207,7 +220,10 @@ struct AudioPlayerFolderLoadingTests {
 
         let delayedTrack = rootFolder.appending(path: "album/delayed.wav")
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             folderScanner: DelayedFolderScanner(delay: 0.15, tracks: [delayedTrack])
@@ -220,7 +236,9 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.currentTrackTitle == "replacement.wav")
         #expect(player.contentViewState.isLoading == false)
         #expect(player.contentViewState.hasLoadedFile == true)
+        #expect(player.contentViewState.isPlaying == true)
         #expect(player.contentViewState.sampleRateBanner.title == "Ready" || player.contentViewState.sampleRateBanner.title == "Matched")
+        player.send(.stop)
     }
 
     @Test("Loading a folder invalidates observation for playlist UI state")
@@ -231,7 +249,10 @@ struct AudioPlayerFolderLoadingTests {
         try TemporaryFolder.writeWaveFile(at: rootFolder.appending(path: "album/track.wav"))
 
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
+            engine: AudioPlaybackEngine(
+                playbackControlOperation: SucceedingPlaybackControlOperation(),
+                sampleRateManager: StubSampleRateManager()
+            ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
         )

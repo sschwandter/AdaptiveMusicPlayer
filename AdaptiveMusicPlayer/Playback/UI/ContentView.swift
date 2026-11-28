@@ -270,7 +270,7 @@ struct ContentView: View {
         HStack(spacing: 16) {
             GlassEffectContainer {
                 HStack(spacing: 12) {
-                    Button(action: { player.send(.navigatePlaylist(next: false, autoplay: true)) }) {
+                    Button(action: { player.send(.navigatePlaylist(next: false)) }) {
                         Image(systemName: "backward.end.fill")
                             .frame(width: 20, height: 20)
                     }
@@ -302,7 +302,7 @@ struct ContentView: View {
                     .help("Skip Forward 10s")
                     .disabled(!viewState.transport.canSkip)
 
-                    Button(action: { player.send(.navigatePlaylist(next: true, autoplay: true)) }) {
+                    Button(action: { player.send(.navigatePlaylist(next: true)) }) {
                         Image(systemName: "forward.end.fill")
                             .frame(width: 20, height: 20)
                     }

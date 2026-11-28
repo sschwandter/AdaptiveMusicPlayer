@@ -19,8 +19,9 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         let gate = HardwareFetchGate()
         let stateStore = AudioPlayerStateStore()
+        let playbackControl = RecordingPlaybackControlOperation()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: SucceedingPlaybackControlOperation(),
+            playbackControlOperation: playbackControl,
             sampleRateManager: StubSampleRateManager()
         )
         let controller = AudioPlayerSessionController(
@@ -45,21 +46,22 @@ struct AudioPlayerStaleLoadReplacementTests {
         // Suspend the next track's preparation inside the hardware fetch —
         // the exact window where a replacing load can slip in.
         gate.armNextCall()
-        controller.send(.navigatePlaylist(next: true, autoplay: true))
+        controller.send(.navigatePlaylist(next: true))
         try await waitUntil { gate.blockedCallCount == 1 }
 
         controller.send(.loadFile(url: replacementTrack, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
         #expect(stateStore.currentTrackURL == replacementTrack)
         let statusAfterReplacement = stateStore.statusMessage
+        let playCountAfterReplacement = playbackControl.playCount
 
         // Resume the stale fetch: it must not commit the stale track, publish
-        // stale ready status, or start autoplay.
+        // stale ready status, or start stale autoplay.
         gate.release()
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(controller.isStartingPlayback == false)
-        #expect(stateStore.isPlaying == false)
+        #expect(playbackControl.playCount == playCountAfterReplacement)
         #expect(stateStore.statusMessage == statusAfterReplacement)
         #expect(stateStore.currentTrackURL == replacementTrack)
     }
@@ -88,6 +90,8 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         controller.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
+        controller.send(.stop)
+        let playCountBeforeRestart = playbackControl.playCount
 
         gate.armNextCall()
         controller.send(.togglePlayPause)
@@ -101,7 +105,7 @@ struct AudioPlayerStaleLoadReplacementTests {
         gate.release()
         try await Task.sleep(for: .milliseconds(50))
 
-        #expect(playbackControl.playCount == 0)
+        #expect(playbackControl.playCount == playCountBeforeRestart)
         #expect(stateStore.isPlaying == false)
         #expect(stateStore.statusMessage == "Stopped")
         #expect(stateStore.sessionState.activity == .idle)
@@ -175,6 +179,7 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         player.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
+        player.send(.stop)
         #expect(player.contentViewState.sampleRateBanner.title == "Ready")
 
         let observedStart = OSAllocatedUnfairLock(initialState: false)
@@ -334,9 +339,6 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         player.send(.loadFolder(url: folderURL, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
-
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         progressTracker.streamContinuation?.yield(.finished)
@@ -380,9 +382,6 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         controller.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
-
-        controller.send(.togglePlayPause)
-        await controller.waitForCurrentActivity()
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         progressTracker.streamContinuation?.yield(.finished)
@@ -423,8 +422,6 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         controller.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
-        controller.send(.togglePlayPause)
-        await controller.waitForCurrentActivity()
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         let stopsBeforeFailure = progressTracker.stopCallCount
@@ -461,9 +458,7 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         #expect(player.commandCapabilities.canTogglePlayPause == true)
         #expect(player.commandCapabilities.canRevealCurrentTrackInFinder == true)
-
-        player.send(.togglePlayPause)
-        await player.waitForCurrentLoad()
+        #expect(player.contentViewState.isPlaying == true)
         try await waitUntil { progressTracker.streamContinuation != nil }
 
         let didInvalidateCapabilities = OSAllocatedUnfairLock(initialState: false)
