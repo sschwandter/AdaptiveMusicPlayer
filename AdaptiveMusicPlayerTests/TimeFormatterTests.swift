@@ -1,5 +1,4 @@
 import Testing
-@testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
 @Suite("TimeFormatter Tests")

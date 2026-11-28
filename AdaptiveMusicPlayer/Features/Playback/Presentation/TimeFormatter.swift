@@ -1,7 +1,7 @@
 import Foundation
 
-public struct TimeFormatter {
-    public static func format(_ time: Double) -> String {
+nonisolated struct TimeFormatter {
+    static func format(_ time: Double) -> String {
         guard time.isFinite && time >= 0 else {
             return "0:00"
         }
@@ -11,7 +11,7 @@ public struct TimeFormatter {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    public static func formatRemaining(currentTime: Double, duration: Double) -> String {
+    static func formatRemaining(currentTime: Double, duration: Double) -> String {
         guard duration.isFinite && duration >= 0 else {
             return "-0:00"
         }

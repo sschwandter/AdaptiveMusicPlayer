@@ -39,6 +39,34 @@ public struct AudioInfo: Equatable, Sendable {
     }
 }
 
+/// Sendable audio payload and metadata produced by off-main-actor loading.
+/// Crosses the concurrency boundary to `@MainActor`, where `AudioPlaybackEngine`
+/// constructs `AVAudioPlayer`.
+public struct LoadedAudioData: Sendable {
+    public let data: Data
+    public let fileName: String
+    public let fileExtension: String
+    public let displayTitle: String
+    public let sampleRate: Double
+    public let duration: Double
+
+    public init(
+        data: Data,
+        fileName: String,
+        fileExtension: String,
+        displayTitle: String,
+        sampleRate: Double,
+        duration: Double
+    ) {
+        self.data = data
+        self.fileName = fileName
+        self.fileExtension = fileExtension
+        self.displayTitle = displayTitle
+        self.sampleRate = sampleRate
+        self.duration = duration
+    }
+}
+
 // MARK: - Domain Errors
 
 /// Errors that can occur in the playback domain

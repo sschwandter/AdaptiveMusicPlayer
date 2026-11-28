@@ -1,4 +1,3 @@
-import AdaptiveMusicPlayerCore
 import SwiftUI
 
 struct PlayerHeaderCardView: View {

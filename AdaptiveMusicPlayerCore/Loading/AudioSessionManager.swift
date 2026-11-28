@@ -1,34 +1,6 @@
 import Foundation
 @preconcurrency import AVFoundation
 
-/// Sendable metadata produced by async file loading.
-/// Crosses the concurrency boundary from the background load task to @MainActor.
-/// AVAudioPlayer is created separately on @MainActor from this data.
-public struct LoadedAudioData: Sendable {
-    public let data: Data
-    public let fileName: String
-    public let fileExtension: String
-    public let displayTitle: String
-    public let sampleRate: Double
-    public let duration: Double
-
-    public init(
-        data: Data,
-        fileName: String,
-        fileExtension: String,
-        displayTitle: String,
-        sampleRate: Double,
-        duration: Double
-    ) {
-        self.data = data
-        self.fileName = fileName
-        self.fileExtension = fileExtension
-        self.displayTitle = displayTitle
-        self.sampleRate = sampleRate
-        self.duration = duration
-    }
-}
-
 public protocol AudioTitleReading: Sendable {
     func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String
 }

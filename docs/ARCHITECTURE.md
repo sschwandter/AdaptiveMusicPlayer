@@ -36,27 +36,26 @@ Non-responsibilities:
 
 ### AdaptiveMusicPlayerCore
 
-`AdaptiveMusicPlayerCore/` contains the playback framework used by the app target.
+`AdaptiveMusicPlayerCore/` contains the UI-free, AppKit-free playback framework used by the app target.
 
 Responsibilities:
 
-- Playback domain models (`AudioInfo`, `PlaybackError`, `PlaybackPlaylist`, `PlaylistSession`).
-- Passive synchronous `AVAudioPlayer` runtime (`AudioPlaybackEngine`) and stateless sample-rate sync.
-- Off-main-actor preparation (`TrackPreparationService`) for file/folder/drop resolution, deduplication, and audio loading.
-- Focused engine operations for loading, playback control, seeking, and sample-rate synchronization.
-- System-facing audio services such as Core Audio sample-rate access, folder scanning, file loading, progress tracking, and security-scoped access.
-- Shared utilities.
+- Playback domain models (`AudioInfo`, `LoadedAudioData`, `PlaybackError`, `PlaybackPlaylist`, `PlaylistSession`).
+- Passive synchronous `AVAudioPlayer` runtime (`AudioPlaybackEngine`), progress tracking, and focused engine operations.
+- Off-main-actor media loading (`TrackPreparationService`, `AudioSessionManager`, file loading, folder scanning, security-scoped folder access).
+- Core Audio hardware integration (`SampleRateManager`, `SampleRateSupport`, `AudioHardwareObserver`).
 
 Non-responsibilities:
 
-- SwiftUI view state.
+- SwiftUI view state and display formatting (`TimeFormatter`).
+- AppKit / macOS desktop actions (`FinderItemRevealer`).
 - App menu command routing.
 - User-facing presentation text and banner state.
 - Window-scoped command focus.
 
 ## Current Structure
 
-The app target is organized into a small macOS shell under `AdaptiveMusicPlayer/App/` and feature slices under `AdaptiveMusicPlayer/Features/` (currently `Features/Playback/`, split cleanly into `Session/`, `Presentation/`, and `Views/`). `AdaptiveMusicPlayerCore/` holds the framework playback modules under `Playback/`.
+The app target is organized into a small macOS shell under `AdaptiveMusicPlayer/App/` and feature slices under `AdaptiveMusicPlayer/Features/` (currently `Features/Playback/`, split cleanly into `Session/`, `Presentation/`, and `Views/`). `AdaptiveMusicPlayerCore/` is organized into four cohesive subsystems: `Domain/`, `Engine/`, `Loading/`, and `Hardware/`.
 
 ### App Layer
 
@@ -70,6 +69,8 @@ The app target is organized into a small macOS shell under `AdaptiveMusicPlayer/
   Defines menu items and keyboard shortcuts and dispatches them to the focused player scene.
 - `AdaptiveMusicPlayer/App/PlaybackCommandActions.swift`
   Defines the focused-value bridge used to expose window-local playback actions from `ContentView` to `PlaybackCommands`.
+- `AdaptiveMusicPlayer/App/FinderItemRevealer.swift`
+  AppKit desktop integration (`NSWorkspace`) for revealing the current track in Finder.
 
 ### Playback Feature (`AdaptiveMusicPlayer/Features/Playback/`)
 
@@ -104,6 +105,8 @@ App-level playback rules and state live solely in `AudioPlayerSessionController`
   Builds status and error presentation outputs.
 - `AdaptiveMusicPlayer/Features/Playback/Presentation/SampleRatePresenter.swift`
   Builds sample-rate diagnostics and banner state.
+- `AdaptiveMusicPlayer/Features/Playback/Presentation/TimeFormatter.swift`
+  Formats playback elapsed and remaining times for display.
 
 #### Views (SwiftUI)
 
@@ -120,49 +123,51 @@ App-level playback rules and state live solely in `AudioPlayerSessionController`
 - `AdaptiveMusicPlayer/Features/Playback/Views/PlaybackTheme.swift`
   Color-scheme-aware palette, card surface styles, and ambient background view.
 
-### Core Domain
+### Core Domain (`AdaptiveMusicPlayerCore/Domain/`)
 
-- `AdaptiveMusicPlayerCore/Playback/Domain/PlaybackTypes.swift`
-  Defines `AudioInfo` and typed `PlaybackError` values.
-- `AdaptiveMusicPlayerCore/Playback/Domain/PlaybackPlaylist.swift`
+- `AdaptiveMusicPlayerCore/Domain/PlaybackTypes.swift`
+  Defines `AudioInfo`, `LoadedAudioData`, and typed `PlaybackError` values.
+- `AdaptiveMusicPlayerCore/Domain/PlaybackPlaylist.swift`
   Defines playlist data structures used by folder- and drop-based playback.
-- `AdaptiveMusicPlayerCore/Playback/Domain/PlaylistSession.swift`
+- `AdaptiveMusicPlayerCore/Domain/PlaylistSession.swift`
   Tracks current playlist position, navigation rules, and retained `ScopedFolderAccess` handles.
 
-### Core Engine
+### Core Engine (`AdaptiveMusicPlayerCore/Engine/`)
 
-- `AdaptiveMusicPlayerCore/Playback/Engine/AudioPlaybackEngine.swift`
+- `AdaptiveMusicPlayerCore/Engine/AudioPlaybackEngine.swift`
   Passive `@MainActor` runtime wrapper around `AVAudioPlayer` (`install`, `startPlaying`, `pause`, `stop`, `seek`, `setVolume`, `trackProgress`) plus a `nonisolated` `syncSampleRateIfNeeded(for:)` helper. Every player mutation is synchronous with zero `await`s.
-- `AdaptiveMusicPlayerCore/Playback/Engine/Operations/LoadFileOperation.swift`
-- `AdaptiveMusicPlayerCore/Playback/Engine/Operations/PlaybackControlOperation.swift`
-- `AdaptiveMusicPlayerCore/Playback/Engine/Operations/SeekingOperation.swift`
-- `AdaptiveMusicPlayerCore/Playback/Engine/Operations/SyncSampleRateOperation.swift`
+- `AdaptiveMusicPlayerCore/Engine/PlaybackControlOperation.swift`
+  Stateless play/pause/stop mutations on `AVAudioPlayer`.
+- `AdaptiveMusicPlayerCore/Engine/PlaybackProgressTracker.swift`
+  Tracks `AVAudioPlayer` playback progress, natural completion, and decode errors as an `AsyncStream<ProgressEvent>`.
+- `AdaptiveMusicPlayerCore/Engine/SeekingOperation.swift`
+  Clamped seeking and fixed-interval skip helpers on `AVAudioPlayer`.
+- `AdaptiveMusicPlayerCore/Engine/SyncSampleRateOperation.swift`
+  Synchronizes hardware sample rate to match the target track.
 
-### Core Services
+### Core Loading (`AdaptiveMusicPlayerCore/Loading/`)
 
-- `AdaptiveMusicPlayerCore/Playback/Services/TrackPreparationService.swift`
+- `AdaptiveMusicPlayerCore/Loading/TrackPreparationService.swift`
   Pure off-main-actor preparation service for resolving files, folders, and drag-and-drop playlists (including folder scoping, recursive scanning, loose-file classification, canonical-path deduplication, and sorting) and loading `LoadedAudioData`.
-- `AdaptiveMusicPlayerCore/Playback/Services/AudioFileLoader.swift`
-  Handles security-scoped file loading.
-- `AdaptiveMusicPlayerCore/Playback/Services/AudioHardwareObserver.swift`
-  Observes hardware changes so the UI can refresh device state.
-- `AdaptiveMusicPlayerCore/Playback/Services/AudioPlaylistFolderScanner.swift`
-  Scans folders for supported audio files.
-- `AdaptiveMusicPlayerCore/Playback/Services/AudioSessionManager.swift`
+- `AdaptiveMusicPlayerCore/Loading/LoadFileOperation.swift`
+  Wraps `AudioSessionManaging` loading and error mapping for `TrackPreparationService`.
+- `AdaptiveMusicPlayerCore/Loading/AudioSessionManager.swift`
   Loads audio bytes, probes sample rate/duration, and extracts title metadata into `Sendable` `LoadedAudioData`.
-- `AdaptiveMusicPlayerCore/Playback/Services/FinderItemRevealer.swift`
-  Opens Finder to reveal the current track or folder item.
-- `AdaptiveMusicPlayerCore/Playback/Services/PlaybackProgressTracker.swift`
-  Tracks playback progress and finish events.
-- `AdaptiveMusicPlayerCore/Playback/Services/SampleRateManager.swift`
-  Wraps Core Audio sample-rate queries and changes.
-- `AdaptiveMusicPlayerCore/Playback/Services/ScopedFolderAccess.swift`
-  Manages security-scoped folder access.
+- `AdaptiveMusicPlayerCore/Loading/AudioFileLoader.swift`
+  Handles security-scoped file loading.
+- `AdaptiveMusicPlayerCore/Loading/AudioPlaylistFolderScanner.swift`
+  Scans folders recursively for supported audio files.
+- `AdaptiveMusicPlayerCore/Loading/ScopedFolderAccess.swift`
+  Manages security-scoped folder access lifetime.
 
-### Utilities
+### Core Hardware (`AdaptiveMusicPlayerCore/Hardware/`)
 
-- `AdaptiveMusicPlayerCore/Utilities/TimeFormatter.swift`
-  Formats playback times for display.
+- `AdaptiveMusicPlayerCore/Hardware/SampleRateSupport.swift`
+  Pure hardware sample-rate types (`SampleRateRange`, `AudioDeviceInfo`), range matching/expansion (`SampleRateSupport`), and settling poll helper (`SampleRateSettling`).
+- `AdaptiveMusicPlayerCore/Hardware/SampleRateManager.swift`
+  Core Audio actor (`CoreAudioSampleRateManager`) for querying and switching hardware sample rates.
+- `AdaptiveMusicPlayerCore/Hardware/AudioHardwareObserver.swift`
+  Observes Core Audio default-device and sample-rate changes so the UI can refresh device state.
 
 ## Command Flow
 
