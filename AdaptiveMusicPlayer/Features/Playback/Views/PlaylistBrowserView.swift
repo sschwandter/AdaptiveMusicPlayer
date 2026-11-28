@@ -10,6 +10,7 @@ struct PlaylistBrowserView: View {
 
     let playlist: PlaylistBrowserPresentation
     let isPlaying: Bool
+    var heightReduction: CGFloat = 0
     let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -41,7 +42,7 @@ struct PlaylistBrowserView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .frame(minHeight: minimumHeight(trackCount: playlist.tracks.count))
+            .frame(minHeight: max(LayoutMetrics.rowMinHeight, minimumHeight(trackCount: playlist.tracks.count) - heightReduction))
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
         }

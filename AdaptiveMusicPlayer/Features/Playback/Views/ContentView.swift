@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var activeImportTarget: ImportTarget?
     @State private var showingImporter = false
     @State private var isDropTargeted = false
+    @State private var playlistHeightReduction: CGFloat = 0
 
     init(player: AudioPlayer) {
         self.player = player
@@ -31,6 +32,13 @@ struct ContentView: View {
             contentStack(viewState)
         }
         .frame(width: LayoutMetrics.width)
+        .fitWindowToScreenOnResize(
+            onHeightOverflow: { playlistHeightReduction += $0 },
+            onScreenChange: { playlistHeightReduction = 0 }
+        )
+        .onChange(of: viewState.playlist.isVisible) { _, isVisible in
+            if !isVisible { playlistHeightReduction = 0 }
+        }
         .dropDestination(for: URL.self) { urls, _ in
             let fileURLs = urls.filter(\.isFileURL)
             guard !fileURLs.isEmpty else { return false }
@@ -85,6 +93,7 @@ struct ContentView: View {
                 PlaylistBrowserView(
                     playlist: viewState.playlist,
                     isPlaying: viewState.isPlaying,
+                    heightReduction: playlistHeightReduction,
                     onCommand: player.send
                 )
             }
