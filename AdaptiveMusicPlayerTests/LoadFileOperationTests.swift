@@ -5,15 +5,15 @@ import Foundation
 @Suite("LoadFileOperation Tests")
 struct LoadFileOperationTests {
     @Test("Cancellation after metadata loading is not wrapped as a load failure")
-    func cancellationAfterSessionReturnsPreservesCancellation() async {
-        let session = GatedAudioSessionManager()
-        let operation = LoadFileOperation(sessionManager: session)
+    func cancellationAfterTrackLoaderReturnsPreservesCancellation() async {
+        let trackLoader = GatedAudioTrackLoader()
+        let operation = LoadFileOperation(trackLoader: trackLoader)
         let task = Task {
             try await operation.execute(from: URL(fileURLWithPath: "/tmp/cancelled.wav"))
         }
-        await session.waitUntilBlocked()
+        await trackLoader.waitUntilBlocked()
         task.cancel()
-        await session.release()
+        await trackLoader.release()
 
         do {
             _ = try await task.value
@@ -26,7 +26,7 @@ struct LoadFileOperationTests {
     }
 }
 
-private actor GatedAudioSessionManager: AudioSessionManaging {
+private actor GatedAudioTrackLoader: AudioTrackLoading {
     private var continuation: CheckedContinuation<Void, Never>?
     private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
 

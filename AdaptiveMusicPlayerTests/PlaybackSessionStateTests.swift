@@ -3,9 +3,9 @@ import Testing
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
-@Suite("AudioPlayerSessionState Tests")
+@Suite("PlaybackSessionState Tests")
 @MainActor
-struct AudioPlayerSessionStateTests {
+struct PlaybackSessionStateTests {
     @Test("derived playback facts come from the unified session state")
     func derivedPlaybackFacts() {
         let audioInfo = AudioInfo(
@@ -14,7 +14,7 @@ struct AudioPlayerSessionStateTests {
             duration: 123,
             sampleRate: 44_100
         )
-        let state = AudioPlayerSessionState(
+        let state = PlaybackSessionState(
             playback: .playing(audioInfo),
             activity: .loadingTrack,
             status: StatusPresentationState(kind: .info, message: "Loading"),
@@ -51,7 +51,7 @@ struct AudioPlayerSessionStateTests {
             sampleRate: 44_100
         )
         let url = URL(fileURLWithPath: "/tmp/track.wav")
-        var state = AudioPlayerSessionState()
+        var state = PlaybackSessionState()
 
         state.recordLoadedTrack(audioInfo, for: url)
 

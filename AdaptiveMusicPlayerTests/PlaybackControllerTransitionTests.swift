@@ -5,9 +5,9 @@ import os
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
-@Suite("Session Controller Transition & Ownership Tests", .serialized)
+@Suite("PlaybackController Transition & Ownership Tests", .serialized)
 @MainActor
-struct AudioPlayerStaleLoadReplacementTests {
+struct PlaybackControllerTransitionTests {
     @Test("A load replaced during hardware fetch publishes no stale status and starts no stale playback")
     func replacedLoadDoesNotPublishStaleReadyStatusOrAutoplay() async throws {
         let folderURL = try TemporaryFolder.make()
@@ -18,13 +18,13 @@ struct AudioPlayerStaleLoadReplacementTests {
         let replacementTrack = URL(fileURLWithPath: "/tmp/replacement.wav")
 
         let gate = HardwareFetchGate()
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let playbackControl = RecordingPlaybackControlOperation()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: playbackControl,
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
@@ -70,13 +70,13 @@ struct AudioPlayerStaleLoadReplacementTests {
     func playbackStartCancelledDuringHardwareFetchDoesNotPlayOrOverwriteStatus() async throws {
         let trackURL = URL(fileURLWithPath: "/tmp/track.wav")
         let gate = HardwareFetchGate()
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let playbackControl = RecordingPlaybackControlOperation()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: playbackControl,
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
@@ -120,12 +120,12 @@ struct AudioPlayerStaleLoadReplacementTests {
             brokenURL: brokenURL,
             goodURL: goodURL
         )
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: SucceedingPlaybackControlOperation(),
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(loadFileOperation: loadOperation),
@@ -226,12 +226,12 @@ struct AudioPlayerStaleLoadReplacementTests {
             firstTrack: firstTrack,
             secondTrack: secondTrack
         )
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: SucceedingPlaybackControlOperation(),
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
@@ -245,7 +245,7 @@ struct AudioPlayerStaleLoadReplacementTests {
         controller.send(.loadFolder(url: folderURL, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
         #expect(stateStore.currentTrackURL == firstTrack)
-        #expect(stateStore.playlistSession?.currentIndex == 0)
+        #expect(stateStore.activePlaylist?.currentIndex == 0)
 
         // Selecting the broken second track fails; committed playlist & current track stay on track 1.
         controller.send(.selectPlaylistTrack(index: 1))
@@ -253,8 +253,8 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         #expect(stateStore.hasError)
         #expect(stateStore.currentTrackURL == firstTrack)
-        #expect(stateStore.playlistSession?.currentIndex == 0)
-        #expect(stateStore.playlistSession?.trackCount == 2)
+        #expect(stateStore.activePlaylist?.currentIndex == 0)
+        #expect(stateStore.activePlaylist?.trackCount == 2)
         #expect(stateStore.currentDisplayTitle == "First Track")
 
         // Retrying track 2 once readable succeeds because committed index never falsely moved to 1.
@@ -264,7 +264,7 @@ struct AudioPlayerStaleLoadReplacementTests {
 
         #expect(stateStore.hasError == false)
         #expect(stateStore.currentTrackURL == secondTrack)
-        #expect(stateStore.playlistSession?.currentIndex == 1)
+        #expect(stateStore.activePlaylist?.currentIndex == 1)
         #expect(stateStore.currentDisplayTitle == "Second Track")
     }
 
@@ -356,12 +356,12 @@ struct AudioPlayerStaleLoadReplacementTests {
         let trackURL = URL(fileURLWithPath: "/tmp/finished-seek.wav")
         let progressTracker = RecordingPlaybackProgressTracker()
         let playbackControl = RecordingPlaybackControlOperation()
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: playbackControl,
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
@@ -403,12 +403,12 @@ struct AudioPlayerStaleLoadReplacementTests {
     func playbackFailureEventExitsPlayingAndSurfacesError() async throws {
         let trackURL = URL(fileURLWithPath: "/tmp/interrupt.wav")
         let progressTracker = RecordingPlaybackProgressTracker()
-        let stateStore = AudioPlayerStateStore()
+        let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: SucceedingPlaybackControlOperation(),
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(

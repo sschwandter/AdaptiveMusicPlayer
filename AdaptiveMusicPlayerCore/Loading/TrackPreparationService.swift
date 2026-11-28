@@ -5,7 +5,7 @@ public enum TrackLoadSource: Sendable {
     case file(URL)
     case folder(URL)
     case droppedItems([URL])
-    case playlistTrack(PlaylistSession)
+    case playlistTrack(ScopedPlaylist)
 
     public var requiresFolderScan: Bool {
         switch self {
@@ -21,7 +21,7 @@ public enum TrackLoadSource: Sendable {
 /// Never touches active playback or committed session state; cancellation and failure leave
 /// the currently loaded track and playlist completely untouched.
 public protocol TrackPreparing: Sendable {
-    func resolvePlaylist(for source: TrackLoadSource) async throws -> PlaylistSession
+    func resolvePlaylist(for source: TrackLoadSource) async throws -> ScopedPlaylist
     func loadAudioData(from url: URL) async throws -> LoadedAudioData
 }
 
@@ -33,23 +33,23 @@ public struct TrackPreparationService: TrackPreparing {
     public init(
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         audioFileClassifier: PlayableAudioFileClassifying = UTTypeAudioFileClassifier(),
-        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(sessionManager: AudioSessionManager())
+        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(trackLoader: AudioTrackLoader())
     ) {
         self.folderScanner = folderScanner
         self.audioFileClassifier = audioFileClassifier
         self.loadFileOperation = loadFileOperation
     }
 
-    public func resolvePlaylist(for source: TrackLoadSource) async throws -> PlaylistSession {
+    public func resolvePlaylist(for source: TrackLoadSource) async throws -> ScopedPlaylist {
         switch source {
         case .file(let url):
-            guard let playlistSession = PlaylistSession.singleTrack(url) else {
+            guard let scopedPlaylist = ScopedPlaylist.singleTrack(url) else {
                 throw PlaybackError.loadFailed("Invalid audio file URL.")
             }
-            return playlistSession
+            return scopedPlaylist
 
-        case .playlistTrack(let playlistSession):
-            return playlistSession
+        case .playlistTrack(let scopedPlaylist):
+            return scopedPlaylist
 
         case .folder(let url):
             return try await runOffMainActor {
@@ -89,7 +89,7 @@ public struct TrackPreparationService: TrackPreparing {
         }
     }
 
-    private func resolveFolderPlaylist(at url: URL) async throws -> PlaylistSession {
+    private func resolveFolderPlaylist(at url: URL) async throws -> ScopedPlaylist {
         try Task.checkCancellation()
 
         guard let folderAccess = ScopedFolderAccess(folderURL: url) else {
@@ -99,17 +99,17 @@ public struct TrackPreparationService: TrackPreparing {
         let tracks = try await folderScanner.scan(folderURL: url)
         try Task.checkCancellation()
 
-        guard let playlistSession = PlaylistSession.folderPlaylist(
+        guard let scopedPlaylist = ScopedPlaylist.folderPlaylist(
             tracks: tracks,
             folderAccesses: [folderAccess]
         ) else {
             throw PlaybackError.loadFailed("No playable audio files were found in the selected folder.")
         }
 
-        return playlistSession
+        return scopedPlaylist
     }
 
-    private func resolveDroppedPlaylist(from urls: [URL]) async throws -> PlaylistSession {
+    private func resolveDroppedPlaylist(from urls: [URL]) async throws -> ScopedPlaylist {
         let fileURLs = urls.filter(\.isFileURL)
         var folderAccesses: [ScopedFolderAccess] = []
         var seenFolders: Set<URL> = []
@@ -151,14 +151,14 @@ public struct TrackPreparationService: TrackPreparing {
 
         try Task.checkCancellation()
 
-        guard let playlistSession = PlaylistSession.folderPlaylist(
+        guard let scopedPlaylist = ScopedPlaylist.folderPlaylist(
             tracks: tracks,
             folderAccesses: folderAccesses
         ) else {
             throw PlaybackError.loadFailed("No playable audio files were found in the dropped items.")
         }
 
-        return playlistSession
+        return scopedPlaylist
     }
 
     /// The classifier reads resource values from disk, which needs the

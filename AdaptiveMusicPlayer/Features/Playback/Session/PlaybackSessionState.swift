@@ -53,7 +53,7 @@ struct StatusPresentationState {
 }
 
 struct PlaylistPresentationState {
-    var session: PlaylistSession?
+    var activePlaylist: ScopedPlaylist?
 }
 
 struct HardwarePresentationState {
@@ -63,7 +63,7 @@ struct HardwarePresentationState {
     var supportedSampleRateRanges: [SampleRateRange] = []
 }
 
-struct AudioPlayerSessionState {
+struct PlaybackSessionState {
     var playback: PlaybackPresentationState = .idle
     var activity: LoadingPresentationState = .idle
     var status: StatusPresentationState = .init()
@@ -96,11 +96,11 @@ struct AudioPlayerSessionState {
         if case .finished = playback { return true }
         return false
     }
-    var playlistSession: PlaylistSession? {
-        get { playlist.session }
-        set { playlist.session = newValue }
+    var activePlaylist: ScopedPlaylist? {
+        get { playlist.activePlaylist }
+        set { playlist.activePlaylist = newValue }
     }
-    var currentTrackURL: URL? { playlist.session?.currentTrackURL }
+    var currentTrackURL: URL? { playlist.activePlaylist?.currentTrackURL }
     var currentAudioInfo: AudioInfo? { playback.audioInfo }
     var hasLoadedAudio: Bool { playback.audioInfo != nil }
 

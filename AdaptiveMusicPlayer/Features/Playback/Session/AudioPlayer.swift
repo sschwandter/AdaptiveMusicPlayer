@@ -4,13 +4,13 @@ import Observation
 
 /// Observable playback view model used by SwiftUI.
 /// Projects authoritative reducer-backed session state and forwards user intent
-/// as commands into `AudioPlayerSessionController`.
+/// as commands into `PlaybackController`.
 @MainActor
 @Observable
 final class AudioPlayer {
     // MARK: - Presentation State
 
-    private let stateStore = AudioPlayerStateStore()
+    private let stateStore = PlaybackStateStore()
 
     // MARK: - Domain State (exposed to UI)
 
@@ -42,9 +42,9 @@ final class AudioPlayer {
     // MARK: - Dependencies
 
     private let finderItemRevealer: FinderItemRevealing
-    private let hardwareMonitor: AudioPlayerHardwareMonitor
+    private let hardwareMonitor: AudioHardwareMonitor
     @ObservationIgnored
-    private let sessionController: AudioPlayerSessionController
+    private let controller: PlaybackController
 
     // MARK: - Initialization
 
@@ -55,11 +55,11 @@ final class AudioPlayer {
         hardwareObserver: AudioHardwareObserving = CoreAudioHardwareObserver(),
         hardwareInfoProvider: AudioHardwareInfoProviding = CoreAudioHardwareInfoProvider(),
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
-        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(sessionManager: AudioSessionManager()),
+        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(trackLoader: AudioTrackLoader()),
         finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
     ) {
         self.finderItemRevealer = finderItemRevealer
-        let hardwareMonitor = AudioPlayerHardwareMonitor(
+        let hardwareMonitor = AudioHardwareMonitor(
             stateStore: stateStore,
             hardwareObserver: hardwareObserver,
             hardwareInfoProvider: hardwareInfoProvider
@@ -71,7 +71,7 @@ final class AudioPlayer {
             loadFileOperation: loadFileOperation
         )
 
-        self.sessionController = AudioPlayerSessionController(
+        self.controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: resolvedPreparer,
@@ -86,17 +86,17 @@ final class AudioPlayer {
 
     // MARK: - Commands
 
-    func send(_ command: AudioPlayerCommand) {
+    func send(_ command: PlaybackCommand) {
         if case .revealCurrentTrackInFinder = command {
             guard let currentTrackURL = stateStore.currentTrackURL else { return }
             finderItemRevealer.revealItem(at: currentTrackURL)
             return
         }
 
-        sessionController.send(command)
+        controller.send(command)
     }
 
     func waitForCurrentLoad() async {
-        await sessionController.waitForCurrentActivity()
+        await controller.waitForCurrentActivity()
     }
 }

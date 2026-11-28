@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 /// Equatable projection of playback menu command availability.
-/// Stored separately from `AudioPlayerSessionState` so 10 Hz progress updates
+/// Stored separately from `PlaybackSessionState` so 10 Hz progress updates
 /// do not invalidate SwiftUI `Commands` / AppKit menu tracking.
 struct PlaybackCommandCapabilities: Equatable {
     let canTogglePlayPause: Bool
@@ -14,7 +14,7 @@ struct PlaybackCommandCapabilities: Equatable {
     let canPlayPreviousTrack: Bool
     let canRevealCurrentTrackInFinder: Bool
 
-    init(sessionState: AudioPlayerSessionState) {
+    init(sessionState: PlaybackSessionState) {
         let isLoading = sessionState.isLoading
         let hasLoadedFile = sessionState.currentDisplayTitle != nil
         let canSkip = hasLoadedFile && !isLoading
@@ -23,22 +23,22 @@ struct PlaybackCommandCapabilities: Equatable {
         self.canStopPlayback = hasLoadedFile && !isLoading
         self.canSkipForward = canSkip
         self.canSkipBackward = canSkip
-        self.canPlayNextTrack = (sessionState.playlistSession?.canMoveToNextTrack ?? false) && !isLoading
-        self.canPlayPreviousTrack = (sessionState.playlistSession?.canMoveToPreviousTrack ?? false) && !isLoading
+        self.canPlayNextTrack = (sessionState.activePlaylist?.canMoveToNextTrack ?? false) && !isLoading
+        self.canPlayPreviousTrack = (sessionState.activePlaylist?.canMoveToPreviousTrack ?? false) && !isLoading
         self.canRevealCurrentTrackInFinder = sessionState.currentTrackURL != nil && hasLoadedFile
     }
 }
 
 @MainActor
 @Observable
-final class AudioPlayerStateStore {
-    private(set) var sessionState = AudioPlayerSessionState()
+final class PlaybackStateStore {
+    private(set) var sessionState = PlaybackSessionState()
     private(set) var commandCapabilities = PlaybackCommandCapabilities(
-        sessionState: AudioPlayerSessionState()
+        sessionState: PlaybackSessionState()
     )
-    private let reducer: AudioPlayerSessionReducer
+    private let reducer: PlaybackSessionReducer
 
-    init(reducer: AudioPlayerSessionReducer = AudioPlayerSessionReducer()) {
+    init(reducer: PlaybackSessionReducer = PlaybackSessionReducer()) {
         self.reducer = reducer
     }
 
@@ -57,11 +57,11 @@ final class AudioPlayerStateStore {
     var isStartingPlayback: Bool { sessionState.isStartingPlayback }
     var isPlaying: Bool { sessionState.isPlaying }
     var isFinished: Bool { sessionState.isFinished }
-    var playlistSession: PlaylistSession? { sessionState.playlistSession }
+    var activePlaylist: ScopedPlaylist? { sessionState.activePlaylist }
     var currentTrackURL: URL? { sessionState.currentTrackURL }
     var currentAudioInfo: AudioInfo? { sessionState.currentAudioInfo }
 
-    func dispatch(_ action: AudioPlayerAction) {
+    func dispatch(_ action: PlaybackAction) {
         sessionState = reducer.reduce(
             state: sessionState,
             action: action

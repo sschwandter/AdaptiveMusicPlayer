@@ -3,18 +3,18 @@ import AVFoundation
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
-@Suite("AudioSessionManager Tests")
+@Suite("AudioTrackLoader Tests")
 @MainActor
-struct AudioSessionManagerTests {
+struct AudioTrackLoaderTests {
 
     @Test("Metadata title becomes the display title when available")
     func metadataTitleBecomesDisplayTitle() async throws {
-        let manager = AudioSessionManager(
+        let loader = AudioTrackLoader(
             fileLoader: StubAudioFileLoader(fileName: "track.mp3", fileExtension: "mp3"),
             titleReader: StubAudioTitleReader(title: "Tagged Track")
         )
 
-        let audioData = try await manager.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
+        let audioData = try await loader.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
 
         #expect(audioData.fileName == "track.mp3")
         #expect(audioData.displayTitle == "Tagged Track")
@@ -23,24 +23,24 @@ struct AudioSessionManagerTests {
 
     @Test("Missing metadata title falls back to file name")
     func missingMetadataTitleFallsBackToFileName() async throws {
-        let manager = AudioSessionManager(
+        let loader = AudioTrackLoader(
             fileLoader: StubAudioFileLoader(fileName: "track.mp3", fileExtension: "mp3"),
             titleReader: StubAudioTitleReader(title: nil)
         )
 
-        let audioData = try await manager.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
+        let audioData = try await loader.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
 
         #expect(audioData.displayTitle == "track.mp3")
     }
 
     @Test("Blank metadata title falls back to file name")
     func blankMetadataTitleFallsBackToFileName() async throws {
-        let manager = AudioSessionManager(
+        let loader = AudioTrackLoader(
             fileLoader: StubAudioFileLoader(fileName: "track.mp3", fileExtension: "mp3"),
             titleReader: StubAudioTitleReader(title: "   ")
         )
 
-        let audioData = try await manager.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
+        let audioData = try await loader.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.mp3"))
 
         #expect(audioData.displayTitle == "track.mp3")
     }
@@ -53,8 +53,8 @@ struct AudioSessionManagerTests {
         let fileURL = folder.appending(path: "header-probe.wav")
         try TemporaryFolder.writeFile(at: fileURL, contents: WaveData.make(frameCount: 44_100))
 
-        let manager = AudioSessionManager(titleReader: StubAudioTitleReader(title: nil))
-        let audioData = try await manager.loadAudioData(from: fileURL)
+        let loader = AudioTrackLoader(titleReader: StubAudioTitleReader(title: nil))
+        let audioData = try await loader.loadAudioData(from: fileURL)
 
         #expect(audioData.sampleRate == 44_100)
         #expect(abs(audioData.duration - 1.0) < 0.001)

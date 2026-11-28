@@ -108,8 +108,8 @@ struct PlaybackRegressionTests {
         await controller.waitForCurrentActivity()
 
         #expect(state.currentTrackURL == tracks[0])
-        #expect(state.playlistSession?.currentIndex == 0)
-        #expect(state.playlistSession?.canMoveToNextTrack == true)
+        #expect(state.activePlaylist?.currentIndex == 0)
+        #expect(state.activePlaylist?.canMoveToNextTrack == true)
         #expect(state.currentDisplayTitle == tracks[0].lastPathComponent)
     }
 
@@ -120,7 +120,7 @@ struct PlaybackRegressionTests {
         await controller.waitForCurrentActivity()
 
         #expect(state.currentTrackURL == nil)
-        #expect(state.playlistSession == nil)
+        #expect(state.activePlaylist == nil)
         #expect(state.currentAudioInfo == nil)
         #expect(!state.isLoading)
     }
@@ -130,12 +130,12 @@ struct PlaybackRegressionTests {
         let operation = RecordingRegressionPlaybackOperation()
         let progressTracker = RecordingPlaybackProgressTracker()
         let url = trackURL("good")
-        let state = AudioPlayerStateStore()
+        let state = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: operation,
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: state,
             engine: engine,
             trackPreparer: TrackPreparationService(
@@ -242,13 +242,13 @@ struct PlaybackRegressionTests {
         operation: any PlaybackControlOperationProtocol = RecordingRegressionPlaybackOperation(),
         scanner: any AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo? = { defaultDeviceInfo }
-    ) -> (AudioPlayerSessionController, AudioPlayerStateStore) {
-        let state = AudioPlayerStateStore()
+    ) -> (PlaybackController, PlaybackStateStore) {
+        let state = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
             playbackControlOperation: operation,
             sampleRateManager: StubSampleRateManager()
         )
-        let controller = AudioPlayerSessionController(
+        let controller = PlaybackController(
             stateStore: state,
             engine: engine,
             trackPreparer: TrackPreparationService(

@@ -34,9 +34,9 @@ public struct AVAssetAudioTitleReader: AudioTitleReading {
     }
 }
 
-/// Protocol for loading audio file data and metadata.
+/// Protocol for loading audio track data and metadata.
 /// Returns Sendable data only — AVAudioPlayer creation happens on @MainActor.
-public protocol AudioSessionManaging: Sendable {
+public protocol AudioTrackLoading: Sendable {
     /// Load audio file data and extract metadata from the given URL.
     /// - Parameter url: The file URL to load
     /// - Returns: Sendable audio data ready for player creation on @MainActor
@@ -44,8 +44,8 @@ public protocol AudioSessionManaging: Sendable {
     func loadAudioData(from url: URL) async throws -> LoadedAudioData
 }
 
-/// Manages audio session creation by coordinating file loading, player creation, and metadata extraction
-public final class AudioSessionManager: AudioSessionManaging {
+/// Loads audio file data, probes native sample rate and duration, and extracts title metadata.
+public final class AudioTrackLoader: AudioTrackLoading {
 
     // MARK: - Properties
 

@@ -11,19 +11,19 @@ public protocol LoadFileOperationProtocol: Sendable {
     func execute(from url: URL) async throws -> LoadedAudioData
 }
 
-/// Operation for loading audio files
-/// Coordinates file access, player creation, and sample rate detection
+/// Operation for loading audio files.
+/// Wraps track loading and maps errors into `PlaybackError`.
 public final class LoadFileOperation: LoadFileOperationProtocol {
 
-    private let sessionManager: AudioSessionManaging
+    private let trackLoader: AudioTrackLoading
 
-    public init(sessionManager: AudioSessionManaging = AudioSessionManager()) {
-        self.sessionManager = sessionManager
+    public init(trackLoader: AudioTrackLoading = AudioTrackLoader()) {
+        self.trackLoader = trackLoader
     }
 
     public func execute(from url: URL) async throws -> LoadedAudioData {
         do {
-            let audioData = try await sessionManager.loadAudioData(from: url)
+            let audioData = try await trackLoader.loadAudioData(from: url)
 
             try Task.checkCancellation()
 

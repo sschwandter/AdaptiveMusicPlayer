@@ -3,22 +3,22 @@ import Foundation
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
-@Suite("AudioPlayerSessionController Lifecycle Tests")
+@Suite("PlaybackController Lifecycle Tests")
 @MainActor
-struct AudioPlayerSessionControllerLifecycleTests {
+struct PlaybackControllerLifecycleTests {
     @Test("controller deallocates while playback is active")
     func controllerDeallocatesDuringActivePlayback() async throws {
-        weak var weakController: AudioPlayerSessionController?
+        weak var weakController: PlaybackController?
 
         // Scope the controller in a helper so releasing the last strong
         // reference happens mid-playback, like a window closing during a track.
         func runPlaybackAndReleaseController() async {
-            let stateStore = AudioPlayerStateStore()
+            let stateStore = PlaybackStateStore()
             let engine = AudioPlaybackEngine(
                 playbackControlOperation: SucceedingPlaybackControlOperation(),
                 sampleRateManager: StubSampleRateManager()
             )
-            let controller = AudioPlayerSessionController(
+            let controller = PlaybackController(
                 stateStore: stateStore,
                 engine: engine,
                 trackPreparer: TrackPreparationService(

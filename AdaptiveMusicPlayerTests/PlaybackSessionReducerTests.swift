@@ -3,26 +3,26 @@ import Foundation
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
-@Suite("AudioPlayerSessionReducer Tests")
+@Suite("PlaybackSessionReducer Tests")
 @MainActor
-struct AudioPlayerSessionReducerTests {
-    private let reducer = AudioPlayerSessionReducer()
+struct PlaybackSessionReducerTests {
+    private let reducer = PlaybackSessionReducer()
 
     @Test("load started preserves current audio and playlist, resets seek latch, and sets loading state")
     func loadStartedPreservesAudioAndPlaylistAndSetsLoadingState() throws {
         let existingURL = URL(fileURLWithPath: "/tmp/existing.wav")
         let nextURL = URL(fileURLWithPath: "/tmp/next.wav")
-        let existingSession = try #require(PlaylistSession.singleTrack(existingURL))
-        let nextSession = try #require(PlaylistSession.singleTrack(nextURL))
+        let existingPlaylist = try #require(ScopedPlaylist.singleTrack(existingURL))
+        let nextPlaylist = try #require(ScopedPlaylist.singleTrack(nextURL))
         let audioInfo = AudioInfo(
             fileName: "existing.wav",
             displayTitle: "Existing",
             duration: 1,
             sampleRate: 48_000
         )
-        let initialState = AudioPlayerSessionState(
+        let initialState = PlaybackSessionState(
             playback: .playing(audioInfo),
-            playlist: PlaylistPresentationState(session: existingSession),
+            playlist: PlaylistPresentationState(activePlaylist: existingPlaylist),
             currentTime: 0.5,
             isSeeking: true
         )
@@ -31,7 +31,7 @@ struct AudioPlayerSessionReducerTests {
             state: initialState,
             action: .loadStarted(
                 preservedAudioInfo: nil,
-                phase: .loadingTrack(nextSession)
+                phase: .loadingTrack(nextPlaylist)
             )
         )
 
@@ -41,7 +41,7 @@ struct AudioPlayerSessionReducerTests {
         }
 
         #expect(reducedAudioInfo.fileName == "existing.wav")
-        #expect(nextState.playlistSession?.currentTrackURL == existingURL)
+        #expect(nextState.activePlaylist?.currentTrackURL == existingURL)
         #expect(nextState.activity == .loadingTrack)
         #expect(nextState.status.message == "Loading file...")
         #expect(nextState.currentTime == 0)
@@ -52,7 +52,7 @@ struct AudioPlayerSessionReducerTests {
     func trackCommittedAtomicallyUpdatesSessionAndPrunesStaleTitles() throws {
         let keptURL = URL(fileURLWithPath: "/tmp/kept.wav")
         let staleURL = URL(fileURLWithPath: "/tmp/stale.wav")
-        let newSession = try #require(PlaylistSession.singleTrack(keptURL))
+        let newPlaylist = try #require(ScopedPlaylist.singleTrack(keptURL))
         let audioInfo = AudioInfo(
             fileName: "kept.wav",
             displayTitle: "Kept Title",
@@ -65,20 +65,20 @@ struct AudioPlayerSessionReducerTests {
             supportedSampleRates: [44_100, 96_000]
         )
 
-        var initialState = AudioPlayerSessionState(currentTime: 2, isSeeking: true)
+        var initialState = PlaybackSessionState(currentTime: 2, isSeeking: true)
         initialState.displayTitlesByTrackURL = [staleURL: "Stale"]
 
         let readyState = reducer.reduce(
             state: initialState,
             action: .trackCommitted(
-                playlistSession: newSession,
+                playlist: newPlaylist,
                 url: keptURL,
                 audioInfo: audioInfo,
                 hardwareInfo: deviceInfo
             )
         )
 
-        #expect(readyState.playlistSession?.currentTrackURL == keptURL)
+        #expect(readyState.activePlaylist?.currentTrackURL == keptURL)
         #expect(readyState.currentTime == 0)
         #expect(readyState.isSeeking == false)
         #expect(readyState.displayTitlesByTrackURL[keptURL] == "Kept Title")
@@ -106,7 +106,7 @@ struct AudioPlayerSessionReducerTests {
         )
 
         let startingState = reducer.reduce(
-            state: AudioPlayerSessionState(
+            state: PlaybackSessionState(
                 playback: .ready(audioInfo),
                 status: StatusPresentationState(kind: .error, message: "Old error")
             ),
@@ -156,7 +156,7 @@ struct AudioPlayerSessionReducerTests {
             duration: 10,
             sampleRate: 44_100
         )
-        let finishedState = AudioPlayerSessionState(
+        let finishedState = PlaybackSessionState(
             playback: .finished(audioInfo),
             currentTime: 10,
             isSeeking: true
@@ -186,7 +186,7 @@ struct AudioPlayerSessionReducerTests {
         )
 
         let hardwareState = reducer.reduce(
-            state: AudioPlayerSessionState(currentTime: 8),
+            state: PlaybackSessionState(currentTime: 8),
             action: .hardwareInfoChanged(deviceInfo)
         )
         let failedState = reducer.reduce(
@@ -208,7 +208,7 @@ struct AudioPlayerSessionReducerTests {
     @Test("ignored command releases the seek latch so progress updates resume")
     func commandIgnoredClearsSeeking() {
         let ignoredState = reducer.reduce(
-            state: AudioPlayerSessionState(isSeeking: true),
+            state: PlaybackSessionState(isSeeking: true),
             action: .commandIgnored(.noFileLoaded)
         )
         let progressState = reducer.reduce(

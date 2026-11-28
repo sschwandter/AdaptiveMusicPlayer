@@ -14,7 +14,7 @@ public enum ProgressEvent: Sendable, Equatable {
 /// - All player mutations (`install`, `startPlaying`, `pause`, `stop`, `seek`,
 ///   `setVolume`) are synchronous on `@MainActor`, so async loads or startups
 ///   cannot interleave inside the engine or start audio on a replaced player.
-/// - `AudioPlayerSessionState` is the sole authoritative playback state; the
+/// - `PlaybackSessionState` is the sole authoritative playback state; the
 ///   engine does not maintain a parallel state machine or emit state echoes.
 /// - `syncSampleRateIfNeeded(for:)` is `nonisolated` and touches only
 ///   immutable `Sendable` dependencies, making it compile-time impossible for

@@ -9,23 +9,23 @@ import SwiftUI
 /// active even when the window is closed while audio keeps playing.
 struct PlaybackCommands: Commands {
     let player: AudioPlayer
-    @FocusedValue(\.playbackCommandActions) private var windowActions
+    @FocusedValue(\.windowFilePickerActions) private var filePickerActions
 
     var body: some Commands {
         let capabilities = player.commandCapabilities
 
         CommandGroup(after: .newItem) {
             Button("Open Audio File...") {
-                windowActions?.openFilePicker()
+                filePickerActions?.openFilePicker()
             }
             .keyboardShortcut("o", modifiers: .command)
-            .disabled(windowActions == nil)
+            .disabled(filePickerActions == nil)
 
             Button("Open Folder...") {
-                windowActions?.openFolderPicker()
+                filePickerActions?.openFolderPicker()
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
-            .disabled(windowActions == nil)
+            .disabled(filePickerActions == nil)
 
             Divider()
 

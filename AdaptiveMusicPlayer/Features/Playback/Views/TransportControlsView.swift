@@ -3,7 +3,7 @@ import SwiftUI
 struct TransportControlsView: View {
     let transport: TransportControlsPresentation
     @Binding var volume: Double
-    let onCommand: (AudioPlayerCommand) -> Void
+    let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 

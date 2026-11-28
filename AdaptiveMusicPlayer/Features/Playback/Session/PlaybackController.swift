@@ -14,13 +14,13 @@ import Foundation
 ///   `stateStore`; commits happen synchronously on `@MainActor` with zero
 ///   `await`s after one `isCurrentTransition` check.
 @MainActor
-final class AudioPlayerSessionController {
+final class PlaybackController {
     private enum Constants {
         static let progressUpdateInterval: TimeInterval = 0.1
         static let hardwareRefreshInterval: Duration = .seconds(5)
     }
 
-    private let stateStore: AudioPlayerStateStore
+    private let stateStore: PlaybackStateStore
     private let engine: AudioPlaybackEngine
     private let trackPreparer: TrackPreparing
     private let progressTracker: PlaybackProgressTracking
@@ -37,7 +37,7 @@ final class AudioPlayerSessionController {
     private var hardwareRefreshTask: Task<Void, Never>?
 
     init(
-        stateStore: AudioPlayerStateStore,
+        stateStore: PlaybackStateStore,
         engine: AudioPlaybackEngine,
         trackPreparer: TrackPreparing = TrackPreparationService(),
         progressTracker: PlaybackProgressTracking,
@@ -68,7 +68,7 @@ final class AudioPlayerSessionController {
         hardwareRefreshTask?.cancel()
     }
 
-    func send(_ command: AudioPlayerCommand) {
+    func send(_ command: PlaybackCommand) {
         switch command {
         case .loadFile(let url, let importerDismissalDelay):
             loadFile(url: url, importerDismissalDelay: importerDismissalDelay)
@@ -106,11 +106,11 @@ final class AudioPlayerSessionController {
     // MARK: - Loading
 
     private func loadFile(url: URL, importerDismissalDelay: Duration) {
-        guard let pendingSession = PlaylistSession.singleTrack(url) else { return }
+        guard let pendingPlaylist = ScopedPlaylist.singleTrack(url) else { return }
 
         startLoadTransition(
             source: .file(url),
-            initialPhase: .loadingTrack(pendingSession),
+            initialPhase: .loadingTrack(pendingPlaylist),
             importerDismissalDelay: importerDismissalDelay,
             trigger: .openFile
         )
@@ -136,17 +136,17 @@ final class AudioPlayerSessionController {
 
     @discardableResult
     private func loadAdjacentTrack(next: Bool, trigger: PlaybackLoadTrigger) -> Bool {
-        guard let playlistSession = stateStore.playlistSession else { return false }
+        guard let activePlaylist = stateStore.activePlaylist else { return false }
 
-        let nextPlaylistSession = next
-            ? playlistSession.movingToNextTrack()
-            : playlistSession.movingToPreviousTrack()
+        let nextPlaylist = next
+            ? activePlaylist.movingToNextTrack()
+            : activePlaylist.movingToPreviousTrack()
 
-        guard let nextPlaylistSession else { return false }
+        guard let nextPlaylist else { return false }
 
         startLoadTransition(
-            source: .playlistTrack(nextPlaylistSession),
-            initialPhase: .loadingTrack(nextPlaylistSession),
+            source: .playlistTrack(nextPlaylist),
+            initialPhase: .loadingTrack(nextPlaylist),
             importerDismissalDelay: .zero,
             trigger: trigger
         )
@@ -154,13 +154,13 @@ final class AudioPlayerSessionController {
     }
 
     private func selectPlaylistTrack(at index: Int) {
-        guard let playlistSession = stateStore.playlistSession,
-              (playlistSession.currentIndex != index || stateStore.isLoading),
-              let nextPlaylistSession = playlistSession.movingToTrack(at: index) else { return }
+        guard let activePlaylist = stateStore.activePlaylist,
+              (activePlaylist.currentIndex != index || stateStore.isLoading),
+              let nextPlaylist = activePlaylist.movingToTrack(at: index) else { return }
 
         startLoadTransition(
-            source: .playlistTrack(nextPlaylistSession),
-            initialPhase: .loadingTrack(nextPlaylistSession),
+            source: .playlistTrack(nextPlaylist),
+            initialPhase: .loadingTrack(nextPlaylist),
             importerDismissalDelay: .zero,
             trigger: .selectPlaylistTrack
         )
@@ -168,7 +168,7 @@ final class AudioPlayerSessionController {
 
     private func startLoadTransition(
         source: TrackLoadSource,
-        initialPhase: AudioPlayerLoadPhase,
+        initialPhase: PlaybackLoadPhase,
         importerDismissalDelay: Duration,
         trigger: PlaybackLoadTrigger
     ) {
@@ -209,14 +209,14 @@ final class AudioPlayerSessionController {
             guard isCurrentTransition(generation) else { return }
         }
 
-        let playlistSession = try await trackPreparer.resolvePlaylist(for: source)
+        let scopedPlaylist = try await trackPreparer.resolvePlaylist(for: source)
         guard isCurrentTransition(generation) else { return }
 
         if source.requiresFolderScan {
-            dispatch(.loadPhaseUpdated(.loadingTrack(playlistSession)))
+            dispatch(.loadPhaseUpdated(.loadingTrack(scopedPlaylist)))
         }
 
-        let audioData = try await trackPreparer.loadAudioData(from: playlistSession.currentTrackURL)
+        let audioData = try await trackPreparer.loadAudioData(from: scopedPlaylist.currentTrackURL)
         let hardwareInfo = await fetchHardwareInfo()
         guard isCurrentTransition(generation) else { return }
 
@@ -227,8 +227,8 @@ final class AudioPlayerSessionController {
         )
         dispatch(
             .trackCommitted(
-                playlistSession: playlistSession,
-                url: playlistSession.currentTrackURL,
+                playlist: scopedPlaylist,
+                url: scopedPlaylist.currentTrackURL,
                 audioInfo: audioInfo,
                 hardwareInfo: hardwareInfo
             )
@@ -467,8 +467,8 @@ final class AudioPlayerSessionController {
         dispatchStatus(
             statusPresenter.presentReady(
                 PlayerStatusContext(
-                    hasPlaylist: stateStore.playlistSession?.trackCount ?? 0 > 1,
-                    playlistTrackPosition: stateStore.playlistSession?.positionDescription,
+                    hasPlaylist: stateStore.activePlaylist?.trackCount ?? 0 > 1,
+                    playlistTrackPosition: stateStore.activePlaylist?.positionDescription,
                     sampleRate: audioInfo.sampleRate,
                     hardwareDeviceName: sampleRatePresentation.hardwareDeviceDisplayName,
                     hasSampleRateMismatch: sampleRatePresentation.hasMismatch,
@@ -485,8 +485,8 @@ final class AudioPlayerSessionController {
         dispatchStatus(
             statusPresenter.presentPlaying(
                 PlayerStatusContext(
-                    hasPlaylist: stateStore.playlistSession?.trackCount ?? 0 > 1,
-                    playlistTrackPosition: stateStore.playlistSession?.positionDescription,
+                    hasPlaylist: stateStore.activePlaylist?.trackCount ?? 0 > 1,
+                    playlistTrackPosition: stateStore.activePlaylist?.positionDescription,
                     sampleRate: stateStore.fileSampleRate,
                     hardwareDeviceName: sampleRatePresentation.hardwareDeviceDisplayName,
                     hasSampleRateMismatch: sampleRatePresentation.hasMismatch,
@@ -509,7 +509,7 @@ final class AudioPlayerSessionController {
         dispatch(.statusPresented(output))
     }
 
-    private func dispatch(_ action: AudioPlayerAction) {
+    private func dispatch(_ action: PlaybackAction) {
         stateStore.dispatch(action)
     }
 }

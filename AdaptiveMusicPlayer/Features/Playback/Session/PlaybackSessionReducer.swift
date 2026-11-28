@@ -1,16 +1,16 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
-enum AudioPlayerLoadPhase {
+enum PlaybackLoadPhase {
     case scanningFolder
-    case loadingTrack(PlaylistSession)
+    case loadingTrack(ScopedPlaylist)
 }
 
-enum AudioPlayerAction {
-    case loadStarted(preservedAudioInfo: AudioInfo?, phase: AudioPlayerLoadPhase)
-    case loadPhaseUpdated(AudioPlayerLoadPhase)
+enum PlaybackAction {
+    case loadStarted(preservedAudioInfo: AudioInfo?, phase: PlaybackLoadPhase)
+    case loadPhaseUpdated(PlaybackLoadPhase)
     case trackCommitted(
-        playlistSession: PlaylistSession,
+        playlist: ScopedPlaylist,
         url: URL,
         audioInfo: AudioInfo,
         hardwareInfo: AudioDeviceInfo?
@@ -29,11 +29,11 @@ enum AudioPlayerAction {
     case commandIgnored(PlaybackError)
 }
 
-struct AudioPlayerSessionReducer {
+struct PlaybackSessionReducer {
     func reduce(
-        state: AudioPlayerSessionState,
-        action: AudioPlayerAction
-    ) -> AudioPlayerSessionState {
+        state: PlaybackSessionState,
+        action: PlaybackAction
+    ) -> PlaybackSessionState {
         var nextState = state
 
         switch action {
@@ -49,9 +49,9 @@ struct AudioPlayerSessionReducer {
         case .loadPhaseUpdated(let phase):
             applyLoadingPhase(phase, to: &nextState)
 
-        case .trackCommitted(let playlistSession, let url, let audioInfo, let hardwareInfo):
-            nextState.playlistSession = playlistSession
-            nextState.pruneDisplayTitles(keeping: playlistSession.playlist.tracks)
+        case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo):
+            nextState.activePlaylist = scopedPlaylist
+            nextState.pruneDisplayTitles(keeping: scopedPlaylist.playlist.tracks)
             nextState.playback = .ready(audioInfo)
             nextState.currentTime = 0
             nextState.isSeeking = false
@@ -143,7 +143,7 @@ struct AudioPlayerSessionReducer {
 
     private func applyHardwareInfo(
         _ deviceInfo: AudioDeviceInfo?,
-        to state: inout AudioPlayerSessionState
+        to state: inout PlaybackSessionState
     ) {
         if let deviceInfo {
             state.hardware = HardwarePresentationState(
@@ -158,8 +158,8 @@ struct AudioPlayerSessionReducer {
     }
 
     private func applyLoadingPhase(
-        _ phase: AudioPlayerLoadPhase,
-        to state: inout AudioPlayerSessionState
+        _ phase: PlaybackLoadPhase,
+        to state: inout PlaybackSessionState
     ) {
         switch phase {
         case .scanningFolder:
@@ -168,18 +168,18 @@ struct AudioPlayerSessionReducer {
                 kind: .info,
                 message: "Scanning folder..."
             )
-        case .loadingTrack(let playlistSession):
+        case .loadingTrack(let scopedPlaylist):
             state.activity = .loadingTrack
             state.status = StatusPresentationState(
                 kind: .info,
-                message: Self.loadingMessage(for: playlistSession)
+                message: Self.loadingMessage(for: scopedPlaylist)
             )
         }
     }
 
-    private static func loadingMessage(for playlistSession: PlaylistSession) -> String {
-        playlistSession.trackCount > 1
-            ? "Loading track \(playlistSession.positionDescription)..."
+    private static func loadingMessage(for scopedPlaylist: ScopedPlaylist) -> String {
+        scopedPlaylist.trackCount > 1
+            ? "Loading track \(scopedPlaylist.positionDescription)..."
             : "Loading file..."
     }
 

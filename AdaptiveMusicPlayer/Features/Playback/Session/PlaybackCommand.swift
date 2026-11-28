@@ -1,7 +1,7 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
-enum AudioPlayerCommand {
+enum PlaybackCommand {
     case loadFile(url: URL, importerDismissalDelay: Duration)
     case loadFolder(url: URL, importerDismissalDelay: Duration)
     case loadDroppedItems(urls: [URL])

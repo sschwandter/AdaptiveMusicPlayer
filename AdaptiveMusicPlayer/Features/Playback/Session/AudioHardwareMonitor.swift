@@ -2,14 +2,14 @@ import AdaptiveMusicPlayerCore
 import Foundation
 
 @MainActor
-final class AudioPlayerHardwareMonitor {
-    private let stateStore: AudioPlayerStateStore
+final class AudioHardwareMonitor {
+    private let stateStore: PlaybackStateStore
     private let hardwareObserver: AudioHardwareObserving
     private let hardwareInfoProvider: AudioHardwareInfoProviding
     private var refreshGeneration: UInt64 = 0
 
     init(
-        stateStore: AudioPlayerStateStore,
+        stateStore: PlaybackStateStore,
         hardwareObserver: AudioHardwareObserving,
         hardwareInfoProvider: AudioHardwareInfoProviding
     ) {

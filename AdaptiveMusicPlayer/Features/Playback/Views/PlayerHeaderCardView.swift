@@ -4,7 +4,7 @@ struct PlayerHeaderCardView: View {
     let viewState: ContentViewState
     let onOpenFile: () -> Void
     let onOpenFolder: () -> Void
-    let onCommand: (AudioPlayerCommand) -> Void
+    let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var sliderPosition: Double = 0

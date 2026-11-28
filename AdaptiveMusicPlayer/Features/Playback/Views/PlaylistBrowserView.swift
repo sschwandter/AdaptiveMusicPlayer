@@ -10,7 +10,7 @@ struct PlaylistBrowserView: View {
 
     let playlist: PlaylistBrowserPresentation
     let isPlaying: Bool
-    let onCommand: (AudioPlayerCommand) -> Void
+    let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 

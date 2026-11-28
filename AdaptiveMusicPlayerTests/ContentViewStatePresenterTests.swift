@@ -12,7 +12,7 @@ struct ContentViewStatePresenterTests {
     func unloadedState() {
         let output = presenter.present(
             input: ContentViewStatePresentationInput(
-                sessionState: AudioPlayerSessionState(),
+                sessionState: PlaybackSessionState(),
                 sampleRateBanner: idleBanner
             )
         )
@@ -30,12 +30,12 @@ struct ContentViewStatePresenterTests {
         let audioInfo = AudioInfo(fileName: "track.wav", displayTitle: "Track", duration: 120, sampleRate: 44_100)
         let output = presenter.present(
             input: ContentViewStatePresentationInput(
-                sessionState: AudioPlayerSessionState(
+                sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .idle,
                     status: .init(),
                     playlist: PlaylistPresentationState(
-                        session: PlaylistSession.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
+                        activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),
                     hardware: .init(),
                     currentTime: 12,
@@ -57,17 +57,17 @@ struct ContentViewStatePresenterTests {
     func playlistState() {
         let firstURL = URL(fileURLWithPath: "/tmp/album/01-first.wav")
         let secondURL = URL(fileURLWithPath: "/tmp/album/02-second.wav")
-        let playlistSession = PlaylistSession(
+        let activePlaylist = ScopedPlaylist(
             playlist: PlaybackPlaylist(tracks: [firstURL, secondURL], currentIndex: 1)!
         )
         let audioInfo = AudioInfo(fileName: "02-second.wav", displayTitle: "Finale", duration: 180, sampleRate: 48_000)
         let output = presenter.present(
             input: ContentViewStatePresentationInput(
-                sessionState: AudioPlayerSessionState(
+                sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .idle,
                     status: .init(),
-                    playlist: PlaylistPresentationState(session: playlistSession),
+                    playlist: PlaylistPresentationState(activePlaylist: activePlaylist),
                     hardware: .init(),
                     currentTime: 30,
                     displayTitlesByTrackURL: [secondURL: "Finale"]
@@ -92,12 +92,12 @@ struct ContentViewStatePresenterTests {
         let audioInfo = AudioInfo(fileName: "track.wav", displayTitle: "Track", duration: 120, sampleRate: 44_100)
         let output = presenter.present(
             input: ContentViewStatePresentationInput(
-                sessionState: AudioPlayerSessionState(
+                sessionState: PlaybackSessionState(
                     playback: .ready(audioInfo),
                     activity: .loadingTrack,
                     status: .init(),
                     playlist: PlaylistPresentationState(
-                        session: PlaylistSession.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
+                        activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),
                     hardware: .init(),
                     currentTime: 0,
@@ -119,12 +119,12 @@ struct ContentViewStatePresenterTests {
         let audioInfo = AudioInfo(fileName: "track.wav", displayTitle: "Track", duration: 120, sampleRate: 44_100)
         let output = presenter.present(
             input: ContentViewStatePresentationInput(
-                sessionState: AudioPlayerSessionState(
+                sessionState: PlaybackSessionState(
                     playback: .playing(audioInfo),
                     activity: .idle,
                     status: .init(),
                     playlist: PlaylistPresentationState(
-                        session: PlaylistSession.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
+                        activePlaylist: ScopedPlaylist.singleTrack(URL(fileURLWithPath: "/tmp/track.wav"))
                     ),
                     hardware: .init(),
                     currentTime: 40,

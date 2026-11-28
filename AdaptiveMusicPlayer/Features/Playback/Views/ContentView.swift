@@ -45,7 +45,7 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
         }
-        .focusedSceneValue(\.playbackCommandActions, playbackCommandActions)
+        .focusedSceneValue(\.windowFilePickerActions, windowFilePickerActions)
         .fileImporter(
             isPresented: $showingImporter,
             allowedContentTypes: allowedImportContentTypes,
@@ -92,8 +92,8 @@ struct ContentView: View {
         .padding(LayoutMetrics.verticalPadding)
     }
 
-    private var playbackCommandActions: PlaybackCommandActions {
-        PlaybackCommandActions(
+    private var windowFilePickerActions: WindowFilePickerActions {
+        WindowFilePickerActions(
             openFilePicker: { presentImporter(for: .file) },
             openFolderPicker: { presentImporter(for: .folder) }
         )

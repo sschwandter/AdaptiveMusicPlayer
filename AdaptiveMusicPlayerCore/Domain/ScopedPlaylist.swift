@@ -1,8 +1,8 @@
 import Foundation
 
-public struct PlaylistSession: Sendable {
+public struct ScopedPlaylist: Sendable {
     public let playlist: PlaybackPlaylist
-    /// Held for the session's lifetime so tracks discovered under scoped
+    /// Held for the playlist's lifetime so tracks discovered under scoped
     /// folders stay readable; a drop can span multiple folders.
     public let folderAccesses: [ScopedFolderAccess]
 
@@ -11,23 +11,23 @@ public struct PlaylistSession: Sendable {
         self.folderAccesses = folderAccesses
     }
 
-    public static func singleTrack(_ url: URL) -> PlaylistSession? {
+    public static func singleTrack(_ url: URL) -> ScopedPlaylist? {
         guard let playlist = PlaybackPlaylist(tracks: [url]) else {
             return nil
         }
 
-        return PlaylistSession(playlist: playlist)
+        return ScopedPlaylist(playlist: playlist)
     }
 
     public static func folderPlaylist(
         tracks: [URL],
         folderAccesses: [ScopedFolderAccess]
-    ) -> PlaylistSession? {
+    ) -> ScopedPlaylist? {
         guard let playlist = PlaybackPlaylist(tracks: tracks) else {
             return nil
         }
 
-        return PlaylistSession(playlist: playlist, folderAccesses: folderAccesses)
+        return ScopedPlaylist(playlist: playlist, folderAccesses: folderAccesses)
     }
 
     public var currentTrackURL: URL {
@@ -54,27 +54,27 @@ public struct PlaylistSession: Sendable {
         playlist.currentIndex
     }
 
-    public func movingToTrack(at index: Int) -> PlaylistSession? {
+    public func movingToTrack(at index: Int) -> ScopedPlaylist? {
         guard let playlist = playlist.playlistByMovingToTrack(at: index) else {
             return nil
         }
 
-        return PlaylistSession(playlist: playlist, folderAccesses: folderAccesses)
+        return ScopedPlaylist(playlist: playlist, folderAccesses: folderAccesses)
     }
 
-    public func movingToNextTrack() -> PlaylistSession? {
+    public func movingToNextTrack() -> ScopedPlaylist? {
         guard let playlist = playlist.playlistByMovingToNextTrack() else {
             return nil
         }
 
-        return PlaylistSession(playlist: playlist, folderAccesses: folderAccesses)
+        return ScopedPlaylist(playlist: playlist, folderAccesses: folderAccesses)
     }
 
-    public func movingToPreviousTrack() -> PlaylistSession? {
+    public func movingToPreviousTrack() -> ScopedPlaylist? {
         guard let playlist = playlist.playlistByMovingToPreviousTrack() else {
             return nil
         }
 
-        return PlaylistSession(playlist: playlist, folderAccesses: folderAccesses)
+        return ScopedPlaylist(playlist: playlist, folderAccesses: folderAccesses)
     }
 }
