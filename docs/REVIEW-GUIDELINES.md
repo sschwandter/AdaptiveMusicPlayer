@@ -36,7 +36,7 @@ When reviewing this project, pay extra attention to these areas:
 - Reducer-backed session state
   Prefer keeping user-visible state transitions in the session-state flow instead of scattering mutations across the UI and engine.
 - Engine vs. controller ownership
-  The engine should stay focused on runtime playback behavior. App-level orchestration belongs in the session controller and coordinators.
+  The engine should stay focused on passive, synchronous runtime playback behavior and sample-rate sync. App-level orchestration belongs in `PlaybackController` (with autoplay rules in `PlaybackPolicy` and hardware observation in `AudioHardwareMonitor`).
 - User-visible messaging
   Status text, loading banners, and command availability should match the actual playback context.
 
@@ -67,8 +67,8 @@ This project does not need a framework-heavy rewrite.
 
 Prefer a pragmatic architecture:
 
-- `AudioPlayerSessionController` owns app-level orchestration.
-- `AudioPlayerSessionState` is the authoritative UI-facing state.
+- `PlaybackController` owns app-level orchestration.
+- `PlaybackSessionState` is the authoritative UI-facing state.
 - Reducer-style transitions remain the default way to update that state.
 - Services and engine operations stay narrow and focused.
 - Views consume presentation models and send commands instead of owning playback rules.

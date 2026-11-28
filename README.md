@@ -42,12 +42,12 @@ The project is split into two primary targets:
 
 ### AdaptiveMusicPlayer (App)
 The main application target, located under `AdaptiveMusicPlayer/`.
-- Contains the SwiftUI app shell, menu commands, and playback UI layer.
-- The UI sends commands into an app-level session controller instead of owning playback rules directly.
+- Contains the SwiftUI app shell, menu commands, session orchestration, and playback UI layer.
+- Views and menu commands send `PlaybackCommand` actions through `AudioPlayer` instead of owning playback rules directly.
 
 ### AdaptiveMusicPlayerCore (Framework)
 The playback framework target, located under `AdaptiveMusicPlayerCore/`.
-- Contains playback domain models, the event-driven playback engine, engine operations, system audio services, and shared utilities.
+- Contains playback domain models, the passive synchronous playback engine and its operations, off-main-actor loading services, and Core Audio hardware management.
 - Does not contain SwiftUI presentation or app command routing.
 
 For the authoritative contributor-focused walkthrough of both targets, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -56,14 +56,14 @@ For the authoritative contributor-focused walkthrough of both targets, see [docs
 
 Releases are managed with `release-please` and GitHub Actions.
 
-- Pushes to `main` update or create a release PR based on Conventional Commits.
+- Pushes to `main` update or create a release PR based on Conventional Commits after CI passes.
 - When the release PR lands and CI passes for that merge commit, the release jobs create the tag, sign and notarize the app, and upload the packaged build to the GitHub release.
 
 Examples:
 
 - `fix: handle missing output device` -> patch release
 - `feat: add folder playback shortcuts` -> minor release
-- `feat!: redesign playback session model` or a commit body containing `BREAKING CHANGE:` -> major release
+- `feat!: redesign playback session model` or a commit body containing `BREAKING CHANGE:` -> major release (or minor release while pre-1.0, per `release-please-config.json`)
 
 ## Sample Rate Behavior
 
