@@ -11,7 +11,10 @@ struct AudioPlaybackEngineTests {
     @Test("Sample-rate sync requests the file rate when hardware differs")
     func syncRequestsFileSampleRateWhenMismatched() async throws {
         let sampleRateManager = RecordingSampleRateManager(currentSampleRate: 44_100)
-        let engine = AudioPlaybackEngine(sampleRateManager: sampleRateManager)
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: sampleRateManager,
+            makePlayer: StubAudioPlayer.make
+        )
         let audioInfo = try engine.install(
             audioData: Self.makeAudioData(sampleRate: 96_000),
             volume: 1.0
@@ -28,7 +31,10 @@ struct AudioPlaybackEngineTests {
     @Test("Sample-rate sync skips switching when hardware already matches")
     func syncSkipsSampleRateSwitchWhenAlreadyMatched() async throws {
         let sampleRateManager = RecordingSampleRateManager(currentSampleRate: 96_000)
-        let engine = AudioPlaybackEngine(sampleRateManager: sampleRateManager)
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: sampleRateManager,
+            makePlayer: StubAudioPlayer.make
+        )
         let audioInfo = try engine.install(
             audioData: Self.makeAudioData(sampleRate: 96_000),
             volume: 1.0
@@ -45,8 +51,11 @@ struct AudioPlaybackEngineTests {
     @Test("Sample-rate sync propagates cooperative cancellation instead of swallowing it")
     func syncPropagatesCancellation() async throws {
         let engine = AudioPlaybackEngine(
-            syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: .seconds(5)),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(
+                currentSampleRate: 44_100,
+                setRateDelay: .seconds(5)
+            ),
+            makePlayer: StubAudioPlayer.make
         )
         let audioInfo = AudioInfo(
             fileName: "hi-res.wav",
@@ -69,8 +78,11 @@ struct AudioPlaybackEngineTests {
     @Test("Sample-rate sync tolerates hardware refusal so playback can still start")
     func syncToleratesHardwareRefusal() async throws {
         let engine = AudioPlaybackEngine(
-            syncSampleRateOperation: FailingSyncSampleRateOperation(),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(
+                currentSampleRate: 44_100,
+                setRateError: SampleRateManagerError.unsupportedSampleRate(rate: 96_000)
+            ),
+            makePlayer: StubAudioPlayer.make
         )
         let audioInfo = AudioInfo(
             fileName: "hi-res.wav",
@@ -82,11 +94,67 @@ struct AudioPlaybackEngineTests {
         try await engine.syncSampleRateIfNeeded(for: audioInfo)
     }
 
+    @Test("Playing a finished track rewinds to the start before restarting")
+    func playFinishedTrackRewindsToStart() throws {
+        let players = RecordingPlayerFactory()
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
+        )
+        _ = try engine.install(audioData: Self.makeAudioData(sampleRate: 44_100), volume: 1.0)
+        _ = try engine.seek(to: 0.75)
+
+        _ = try engine.startPlaying(isAtEnd: true)
+
+        #expect(players.playCount == 1)
+        #expect(players.lastPlayStartTime == 0)
+        #expect(players.latestPlayer?.currentTime == 0)
+    }
+
+    @Test("Start playing throws playbackStartFailed when AVAudioPlayer fails to start")
+    func playFailureThrowsPlaybackStartFailed() throws {
+        let players = RecordingPlayerFactory(playResult: false)
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
+        )
+        _ = try engine.install(audioData: Self.makeAudioData(sampleRate: 44_100), volume: 1.0)
+
+        #expect(throws: PlaybackError.playbackStartFailed) {
+            _ = try engine.startPlaying(isAtEnd: false)
+        }
+        #expect(players.playCount == 1)
+    }
+
+    @Test("Seek clamps bounds, skip moves by 10 seconds, and stop resets position")
+    func seekSkipAndStopUpdatePlayerPosition() throws {
+        let players = RecordingPlayerFactory()
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
+        )
+        _ = try engine.install(
+            audioData: Self.makeAudioData(sampleRate: 44_100, duration: 25),
+            volume: 1.0
+        )
+
+        #expect(try engine.seek(to: 12) == 12)
+        #expect(players.latestPlayer?.currentTime == 12)
+        #expect(try engine.seek(to: -5) == 0)
+        #expect(try engine.seek(to: 99) == 25)
+        #expect(try engine.skipBackward(from: 14) == 4)
+        #expect(try engine.skipForward(from: 18) == 25)
+
+        _ = engine.stop()
+        #expect(players.latestPlayer?.currentTime == 0)
+        #expect(players.latestPlayer?.stopCallCount == 1)
+    }
+
     @Test("Failed install preserves the previously installed player")
     func failedInstallPreservesExistingPlayer() throws {
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: SucceedingPlaybackControlOperation(),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
         )
         let originalInfo = try engine.install(
             audioData: Self.makeAudioData(fileName: "original.wav", sampleRate: 44_100),
@@ -113,7 +181,10 @@ struct AudioPlaybackEngineTests {
 
     @Test("Volume setter clamps values synchronously")
     func setVolumeClampsSynchronously() {
-        let engine = AudioPlaybackEngine(sampleRateManager: StubSampleRateManager())
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
+        )
 
         #expect(engine.setVolume(0.6) == 0.6)
         #expect(engine.setVolume(-0.5) == 0.0)
@@ -123,7 +194,10 @@ struct AudioPlaybackEngineTests {
     @Test("Progress tracking returns AsyncStream with correct configuration")
     func progressTrackingReturnsAsyncStream() async throws {
         let tracker = RecordingPlaybackProgressTracker()
-        let engine = AudioPlaybackEngine(sampleRateManager: StubSampleRateManager())
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
+        )
         _ = try engine.install(audioData: Self.makeAudioData(sampleRate: 44_100), volume: 1.0)
 
         let stream = engine.trackProgress(
@@ -143,7 +217,8 @@ struct AudioPlaybackEngineTests {
 
     private static func makeAudioData(
         fileName: String = "test.wav",
-        sampleRate: Double
+        sampleRate: Double,
+        duration: Double = 1
     ) -> LoadedAudioData {
         LoadedAudioData(
             data: WaveData.make(),
@@ -151,13 +226,7 @@ struct AudioPlaybackEngineTests {
             fileExtension: "wav",
             displayTitle: fileName,
             sampleRate: sampleRate,
-            duration: 1
+            duration: duration
         )
-    }
-}
-
-private struct FailingSyncSampleRateOperation: SyncSampleRateOperationProtocol {
-    func execute(audioInfo: AudioInfo, sampleRateManager: SampleRateManaging) async throws {
-        throw PlaybackError.sampleRateSyncFailed("Unsupported by hardware")
     }
 }

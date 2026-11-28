@@ -19,17 +19,17 @@ struct PlaybackControllerTransitionTests {
 
         let gate = HardwareFetchGate()
         let stateStore = PlaybackStateStore()
-        let playbackControl = RecordingPlaybackControlOperation()
+        let players = RecordingPlayerFactory()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: playbackControl,
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
                 folderScanner: DelayedFolderScanner(delay: 0, tracks: [firstTrack, secondTrack]),
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
                     firstTrack: Self.loadedData(for: firstTrack),
                     secondTrack: Self.loadedData(for: secondTrack),
                     replacementTrack: Self.loadedData(for: replacementTrack)
@@ -53,7 +53,7 @@ struct PlaybackControllerTransitionTests {
         await controller.waitForCurrentActivity()
         #expect(stateStore.currentTrackURL == replacementTrack)
         let statusAfterReplacement = stateStore.statusMessage
-        let playCountAfterReplacement = playbackControl.playCount
+        let playCountAfterReplacement = players.playCount
 
         // Resume the stale fetch: it must not commit the stale track, publish
         // stale ready status, or start stale autoplay.
@@ -61,7 +61,7 @@ struct PlaybackControllerTransitionTests {
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(controller.isStartingPlayback == false)
-        #expect(playbackControl.playCount == playCountAfterReplacement)
+        #expect(players.playCount == playCountAfterReplacement)
         #expect(stateStore.statusMessage == statusAfterReplacement)
         #expect(stateStore.currentTrackURL == replacementTrack)
     }
@@ -71,16 +71,16 @@ struct PlaybackControllerTransitionTests {
         let trackURL = URL(fileURLWithPath: "/tmp/track.wav")
         let gate = HardwareFetchGate()
         let stateStore = PlaybackStateStore()
-        let playbackControl = RecordingPlaybackControlOperation()
+        let players = RecordingPlayerFactory()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: playbackControl,
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
                     trackURL: Self.loadedData(for: trackURL)
                 ])
             ),
@@ -91,7 +91,7 @@ struct PlaybackControllerTransitionTests {
         controller.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
         controller.send(.stop)
-        let playCountBeforeRestart = playbackControl.playCount
+        let playCountBeforeRestart = players.playCount
 
         gate.armNextCall()
         controller.send(.togglePlayPause)
@@ -105,7 +105,7 @@ struct PlaybackControllerTransitionTests {
         gate.release()
         try await Task.sleep(for: .milliseconds(50))
 
-        #expect(playbackControl.playCount == playCountBeforeRestart)
+        #expect(players.playCount == playCountBeforeRestart)
         #expect(stateStore.isPlaying == false)
         #expect(stateStore.statusMessage == "Stopped")
         #expect(stateStore.sessionState.activity == .idle)
@@ -116,39 +116,39 @@ struct PlaybackControllerTransitionTests {
         let brokenURL = URL(fileURLWithPath: "/tmp/broken-slow.wav")
         let goodURL = URL(fileURLWithPath: "/tmp/good-slow.wav")
 
-        let loadOperation = GatedErrorThenSuccessLoadFileOperation(
+        let trackLoader = GatedErrorThenSuccessTrackLoader(
             brokenURL: brokenURL,
             goodURL: goodURL
         )
         let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: SucceedingPlaybackControlOperation(),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
-            trackPreparer: TrackPreparationService(loadFileOperation: loadOperation),
+            trackPreparer: TrackPreparationService(trackLoader: trackLoader),
             progressTracker: RecordingPlaybackProgressTracker(),
             fetchHardwareInfo: { Self.defaultDeviceInfo }
         )
 
         controller.send(.loadFile(url: brokenURL, importerDismissalDelay: .zero))
-        try await waitUntil { loadOperation.didStartBrokenLoad }
+        try await waitUntil { trackLoader.didStartBrokenLoad }
 
         // Replace with a valid load while the broken load is still in flight.
         controller.send(.loadFile(url: goodURL, importerDismissalDelay: .zero))
-        try await waitUntil { loadOperation.didStartGoodLoad }
+        try await waitUntil { trackLoader.didStartGoodLoad }
 
         // Make the stale broken load throw a non-cancellation error while the good load is active.
-        loadOperation.failBrokenLoadNow()
+        trackLoader.failBrokenLoadNow()
         try await Task.sleep(for: .milliseconds(30))
 
         #expect(stateStore.hasError == false)
         #expect(stateStore.isLoading == true)
 
         // Complete the replacement load.
-        loadOperation.finishGoodLoadNow()
+        trackLoader.finishGoodLoadNow()
         await controller.waitForCurrentActivity()
 
         #expect(stateStore.hasError == false)
@@ -162,9 +162,11 @@ struct PlaybackControllerTransitionTests {
         let trackURL = URL(fileURLWithPath: "/tmp/hi-res.wav")
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: .milliseconds(200)),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(
+                    currentSampleRate: 44_100,
+                    setRateDelay: .milliseconds(200)
+                ),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(
@@ -174,7 +176,7 @@ struct PlaybackControllerTransitionTests {
                     supportedSampleRates: [44_100, 96_000]
                 )
             ),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 96_000)
+            trackLoader: StubTrackLoader(sampleRate: 96_000)
         )
 
         player.send(.loadFile(url: trackURL, importerDismissalDelay: .zero))
@@ -222,21 +224,21 @@ struct PlaybackControllerTransitionTests {
         try TemporaryFolder.writeWaveFile(at: firstTrack)
         try TemporaryFolder.writeWaveFile(at: secondTrack)
 
-        let loadOperation = ToggleableTrackLoadOperation(
+        let trackLoader = ToggleableTrackLoader(
             firstTrack: firstTrack,
             secondTrack: secondTrack
         )
         let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: SucceedingPlaybackControlOperation(),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
                 folderScanner: DelayedFolderScanner(delay: 0, tracks: [firstTrack, secondTrack]),
-                loadFileOperation: loadOperation
+                trackLoader: trackLoader
             ),
             progressTracker: RecordingPlaybackProgressTracker(),
             fetchHardwareInfo: { Self.defaultDeviceInfo }
@@ -258,7 +260,7 @@ struct PlaybackControllerTransitionTests {
         #expect(stateStore.currentDisplayTitle == "First Track")
 
         // Retrying track 2 once readable succeeds because committed index never falsely moved to 1.
-        loadOperation.allowSecondTrack = true
+        trackLoader.allowSecondTrack = true
         controller.send(.selectPlaylistTrack(index: 1))
         await controller.waitForCurrentActivity()
 
@@ -282,12 +284,12 @@ struct PlaybackControllerTransitionTests {
         let finderRevealer = RecordingFinderItemRevealer()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 firstTrack: Self.loadedData(for: firstTrack),
                 secondTrack: Self.loadedData(for: secondTrack)
             ]),
@@ -325,13 +327,13 @@ struct PlaybackControllerTransitionTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 firstTrack: Self.loadedData(for: firstTrack),
                 secondTrack: Self.loadedData(for: secondTrack)
             ])
@@ -355,17 +357,17 @@ struct PlaybackControllerTransitionTests {
     func seekingFromFinishedResumesFromSeekedPosition() async throws {
         let trackURL = URL(fileURLWithPath: "/tmp/finished-seek.wav")
         let progressTracker = RecordingPlaybackProgressTracker()
-        let playbackControl = RecordingPlaybackControlOperation()
+        let players = RecordingPlayerFactory()
         let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: playbackControl,
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
                     trackURL: LoadedAudioData(
                         data: WaveData.make(),
                         fileName: "finished-seek.wav",
@@ -396,7 +398,7 @@ struct PlaybackControllerTransitionTests {
         await controller.waitForCurrentActivity()
 
         #expect(stateStore.isPlaying)
-        #expect(playbackControl.lastPlayIsAtEnd == false)
+        #expect(players.lastPlayStartTime == 4)
     }
 
     @Test("Playback failure event stops lifetime tasks, exits playing, and surfaces an error")
@@ -405,14 +407,14 @@ struct PlaybackControllerTransitionTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let stateStore = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: SucceedingPlaybackControlOperation(),
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
         )
         let controller = PlaybackController(
             stateStore: stateStore,
             engine: engine,
             trackPreparer: TrackPreparationService(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                trackLoader: RoutingStubTrackLoader(dataByURL: [
                     trackURL: Self.loadedData(for: trackURL)
                 ])
             ),
@@ -441,13 +443,13 @@ struct PlaybackControllerTransitionTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         #expect(player.commandCapabilities.canTogglePlayPause == false)
@@ -528,7 +530,7 @@ private final class HardwareFetchGate {
     }
 }
 
-private final class GatedErrorThenSuccessLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
+private final class GatedErrorThenSuccessTrackLoader: AudioTrackLoading, @unchecked Sendable {
     private let brokenURL: URL
     private let goodURL: URL
     private let lock = NSLock()
@@ -554,7 +556,7 @@ private final class GatedErrorThenSuccessLoadFileOperation: LoadFileOperationPro
         return startedGood
     }
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         let canonical = canonicalTestFileURL(url)
         if canonical == brokenURL {
             return try await withCheckedThrowingContinuation { continuation in
@@ -597,7 +599,7 @@ private final class GatedErrorThenSuccessLoadFileOperation: LoadFileOperationPro
     }
 }
 
-private final class ToggleableTrackLoadOperation: LoadFileOperationProtocol, @unchecked Sendable {
+private final class ToggleableTrackLoader: AudioTrackLoading, @unchecked Sendable {
     private let firstTrack: URL
     private let secondTrack: URL
     private let lock = NSLock()
@@ -621,7 +623,7 @@ private final class ToggleableTrackLoadOperation: LoadFileOperationProtocol, @un
         }
     }
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         let canonical = canonicalTestFileURL(url)
         if canonical == firstTrack {
             return LoadedAudioData(

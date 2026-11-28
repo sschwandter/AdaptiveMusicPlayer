@@ -12,8 +12,9 @@ public enum ProgressEvent: Sendable, Equatable {
 ///
 /// Design invariants:
 /// - All player mutations (`install`, `startPlaying`, `pause`, `stop`, `seek`,
-///   `setVolume`) are synchronous on `@MainActor`, so async loads or startups
-///   cannot interleave inside the engine or start audio on a replaced player.
+///   `skipForward`, `skipBackward`, `setVolume`) are synchronous on `@MainActor`,
+///   so async loads or startups cannot interleave inside the engine or start
+///   audio on a replaced player.
 /// - `PlaybackSessionState` is the sole authoritative playback state; the
 ///   engine does not maintain a parallel state machine or emit state echoes.
 /// - `syncSampleRateIfNeeded(for:)` is `nonisolated` and touches only
@@ -21,6 +22,10 @@ public enum ProgressEvent: Sendable, Equatable {
 ///   sample-rate switching to mutate `player`.
 @MainActor
 public final class AudioPlaybackEngine {
+    private enum Constants {
+        static let skipInterval: TimeInterval = 10.0
+    }
+
     // MARK: - Runtime State
 
     private var player: AVAudioPlayer?
@@ -34,23 +39,19 @@ public final class AudioPlaybackEngine {
 
     // MARK: - Dependencies
 
-    private let playbackControlOperation: PlaybackControlOperationProtocol
-    private let seekingOperation: SeekingOperationProtocol
-    private let syncSampleRateOperation: SyncSampleRateOperationProtocol
     private let sampleRateManager: SampleRateManaging
+    private let makePlayer: @MainActor (Data, String) throws -> AVAudioPlayer
 
     // MARK: - Initialization
 
     public init(
-        playbackControlOperation: PlaybackControlOperationProtocol = PlaybackControlOperation(),
-        seekingOperation: SeekingOperationProtocol = SeekingOperation(),
-        syncSampleRateOperation: SyncSampleRateOperationProtocol = SyncSampleRateOperation(),
-        sampleRateManager: SampleRateManaging = CoreAudioSampleRateManager()
+        sampleRateManager: SampleRateManaging = CoreAudioSampleRateManager(),
+        makePlayer: @escaping @MainActor (Data, String) throws -> AVAudioPlayer = { data, fileTypeHint in
+            try AVAudioPlayer(data: data, fileTypeHint: fileTypeHint)
+        }
     ) {
-        self.playbackControlOperation = playbackControlOperation
-        self.seekingOperation = seekingOperation
-        self.syncSampleRateOperation = syncSampleRateOperation
         self.sampleRateManager = sampleRateManager
+        self.makePlayer = makePlayer
     }
 
     // MARK: - Synchronous Track Installation
@@ -65,16 +66,14 @@ public final class AudioPlaybackEngine {
     /// If `AVAudioPlayer` initialization throws, any previously installed
     /// player and `currentAudioInfo` remain untouched.
     public func install(audioData: LoadedAudioData, volume: Double) throws -> AudioInfo {
-        let newPlayer = try AVAudioPlayer(
-            data: audioData.data,
-            fileTypeHint: audioData.fileExtension
-        )
+        let newPlayer = try makePlayer(audioData.data, audioData.fileExtension)
 
         let clampedVolume = max(0, min(volume, 1))
         newPlayer.volume = Float(clampedVolume)
 
         if let existingPlayer = player {
-            playbackControlOperation.stop(player: existingPlayer)
+            existingPlayer.stop()
+            existingPlayer.currentTime = 0
         }
 
         let audioInfo = AudioInfo(
@@ -89,7 +88,7 @@ public final class AudioPlaybackEngine {
         return audioInfo
     }
 
-    // MARK: - Stateless Sample-Rate Sync
+    // MARK: - Sample-Rate Sync
 
     /// Synchronize the output hardware sample rate to match `audioInfo` when
     /// needed. Does not access or mutate `player`; propagates cooperative
@@ -108,10 +107,7 @@ public final class AudioPlaybackEngine {
             !SampleRateSupport.matches(currentSampleRate, targetSampleRate)
         {
             do {
-                try await syncSampleRateOperation.execute(
-                    audioInfo: audioInfo,
-                    sampleRateManager: sampleRateManager
-                )
+                try await sampleRateManager.setSampleRate(targetSampleRate)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -130,7 +126,19 @@ public final class AudioPlaybackEngine {
             throw PlaybackError.noFileLoaded
         }
 
-        try playbackControlOperation.play(player: player, isAtEnd: isAtEnd)
+        if isAtEnd {
+            player.currentTime = 0
+        }
+
+        // Prepare against the current output-device configuration, but do not
+        // treat a failed prepare as terminal. On headless/CI macOS runners,
+        // `prepareToPlay()` can report failure even though the playback start
+        // path remains testable via `play()`.
+        player.prepareToPlay()
+        guard player.play() else {
+            throw PlaybackError.playbackStartFailed
+        }
+
         return audioInfo
     }
 
@@ -140,7 +148,7 @@ public final class AudioPlaybackEngine {
             throw PlaybackError.noFileLoaded
         }
 
-        playbackControlOperation.pause(player: player)
+        player.pause()
         return audioInfo
     }
 
@@ -149,7 +157,8 @@ public final class AudioPlaybackEngine {
     public func stop() -> AudioInfo? {
         guard let player, let audioInfo = installedAudioInfo else { return nil }
 
-        playbackControlOperation.stop(player: player)
+        player.stop()
+        player.currentTime = 0
         return audioInfo
     }
 
@@ -160,23 +169,27 @@ public final class AudioPlaybackEngine {
             throw PlaybackError.noFileLoaded
         }
 
-        return try seekingOperation.seek(to: time, player: player, audioInfo: audioInfo)
+        let clampedTime = audioInfo.clampSeekTime(time)
+        player.currentTime = clampedTime
+        return clampedTime
     }
 
     public func skipForward(from currentTime: Double) throws -> Double {
-        guard let player, let audioInfo = installedAudioInfo else {
+        guard let audioInfo = installedAudioInfo, player != nil else {
             throw PlaybackError.noFileLoaded
         }
 
-        return try seekingOperation.skipForward(from: currentTime, player: player, audioInfo: audioInfo)
+        let newTime = audioInfo.skipForward(from: currentTime, by: Constants.skipInterval)
+        return try seek(to: newTime)
     }
 
     public func skipBackward(from currentTime: Double) throws -> Double {
-        guard let player, let audioInfo = installedAudioInfo else {
+        guard let audioInfo = installedAudioInfo, player != nil else {
             throw PlaybackError.noFileLoaded
         }
 
-        return try seekingOperation.skipBackward(from: currentTime, player: player, audioInfo: audioInfo)
+        let newTime = audioInfo.skipBackward(from: currentTime, by: Constants.skipInterval)
+        return try seek(to: newTime)
     }
 
     // MARK: - Volume Control

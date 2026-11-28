@@ -15,14 +15,14 @@ struct PlaybackControllerLifecycleTests {
         func runPlaybackAndReleaseController() async {
             let stateStore = PlaybackStateStore()
             let engine = AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             )
             let controller = PlaybackController(
                 stateStore: stateStore,
                 engine: engine,
                 trackPreparer: TrackPreparationService(
-                    loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+                    trackLoader: StubTrackLoader(sampleRate: 44_100)
                 ),
                 progressTracker: RecordingPlaybackProgressTracker(),
                 fetchHardwareInfo: { nil }

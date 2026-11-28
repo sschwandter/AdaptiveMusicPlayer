@@ -23,15 +23,15 @@ struct PlaybackPolicyTests {
 
     @Test("Opening a single file auto-starts playback")
     func openFileAutoStarts() async {
-        let playbackControl = RecordingPlaybackControlOperation()
+        let players = RecordingPlayerFactory()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: playbackControl,
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: players.makePlayer
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/auto-start.wav"), importerDismissalDelay: .zero))
@@ -39,7 +39,7 @@ struct PlaybackPolicyTests {
 
         #expect(player.contentViewState.currentTrackTitle == "auto-start.wav")
         #expect(player.contentViewState.isPlaying == true)
-        #expect(playbackControl.playCount == 1)
+        #expect(players.playCount == 1)
         player.send(.stop)
     }
 }

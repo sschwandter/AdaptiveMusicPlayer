@@ -57,13 +57,13 @@ struct AudioPlayerTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
@@ -118,13 +118,13 @@ struct AudioPlayerTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
@@ -147,13 +147,13 @@ struct AudioPlayerTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
@@ -190,13 +190,13 @@ struct AudioPlayerTests {
         let progressTracker = RecordingPlaybackProgressTracker()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: progressTracker,
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/test.wav"), importerDismissalDelay: .zero))
@@ -264,12 +264,12 @@ struct AudioPlayerTests {
         let brokenURL = URL(fileURLWithPath: "/tmp/broken.wav")
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 originalURL: LoadedAudioData(
                     data: WaveData.make(),
                     fileName: "original.wav",
@@ -331,7 +331,7 @@ struct AudioPlayerTests {
             syncDelay: .milliseconds(200)
         )
         await context.loadFirstFile()
-        let playCountBeforeRestart = context.playbackControl.playCount
+        let playCountBeforeRestart = context.players.playCount
 
         context.player.send(.togglePlayPause)
         context.player.send(.loadFile(url: try #require(context.secondURL), importerDismissalDelay: .zero))
@@ -340,19 +340,19 @@ struct AudioPlayerTests {
         #expect(context.player.contentViewState.currentTrackTitle == "second.wav")
         #expect(context.player.contentViewState.isPlaying == true)
         #expect(context.player.contentViewState.hasLoadedFile == true)
-        #expect(context.playbackControl.playCount == playCountBeforeRestart + 1)
+        #expect(context.players.playCount == playCountBeforeRestart + 1)
     }
 
     @Test("Main display uses metadata title when available")
     func displayTitleUsesResolvedMetadataTitle() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(
+            trackLoader: StubTrackLoader(
                 sampleRate: 44_100,
                 displayTitle: "Tagged Song"
             )
@@ -370,12 +370,12 @@ struct AudioPlayerTests {
         let url = URL(fileURLWithPath: "/tmp/tagged-song.mp3")
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(
+            trackLoader: StubTrackLoader(
                 sampleRate: 44_100,
                 displayTitle: "Tagged Song"
             ),
@@ -405,12 +405,12 @@ struct AudioPlayerTests {
         let finderItemRevealer = RecordingFinderItemRevealer()
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 firstURL: LoadedAudioData(data: WaveData.make(), fileName: "01-first.wav", fileExtension: "wav", displayTitle: "01-first.wav", sampleRate: 44_100, duration: 1),
                 secondURL: LoadedAudioData(data: WaveData.make(), fileName: "02-second.wav", fileExtension: "wav", displayTitle: "02-second.wav", sampleRate: 48_000, duration: 1)
             ]),
@@ -447,12 +447,12 @@ struct AudioPlayerTests {
     func sampleRateBannerMatchedState() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/matched.wav"), importerDismissalDelay: .zero))
@@ -467,8 +467,8 @@ struct AudioPlayerTests {
     func sampleRateBannerNeutralStateBeforeSupportedMismatchPlayback() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(
@@ -478,7 +478,7 @@ struct AudioPlayerTests {
                     supportedSampleRates: [44_100, 96_000]
                 )
             ),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 96_000)
+            trackLoader: StubTrackLoader(sampleRate: 96_000)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/switching.wav"), importerDismissalDelay: .zero))
@@ -494,9 +494,11 @@ struct AudioPlayerTests {
     func sampleRateBannerSwitchingStateDuringStartup() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: .milliseconds(200)),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(
+                    currentSampleRate: 44_100,
+                    setRateDelay: .milliseconds(200)
+                ),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(
@@ -506,7 +508,7 @@ struct AudioPlayerTests {
                     supportedSampleRates: [44_100, 96_000]
                 )
             ),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 96_000)
+            trackLoader: StubTrackLoader(sampleRate: 96_000)
         )
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/startup-switching.wav"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
@@ -523,12 +525,12 @@ struct AudioPlayerTests {
     func sampleRateBannerUnsupportedState() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 96_000)
+            trackLoader: StubTrackLoader(sampleRate: 96_000)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/unsupported.wav"), importerDismissalDelay: .zero))
@@ -558,13 +560,15 @@ struct AudioPlayerTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: .milliseconds(200)),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(
+                    currentSampleRate: 96_000,
+                    setRateDelay: .milliseconds(200)
+                ),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 firstURL: LoadedAudioData(data: WaveData.make(), fileName: "01-first.wav", fileExtension: "wav", displayTitle: "01-first.wav", sampleRate: 44_100, duration: 1),
                 secondURL: LoadedAudioData(data: WaveData.make(), fileName: "02-second.wav", fileExtension: "wav", displayTitle: "02-second.wav", sampleRate: 48_000, duration: 1)
             ])
@@ -585,14 +589,15 @@ struct AudioPlayerTests {
 
     @Test("Playback start failure shows an error without leaving loading active")
     func playbackStartFailureDoesNotLeaveLoadingStateActive() async {
+        let failingPlayers = RecordingPlayerFactory(playResult: false)
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: FailingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: failingPlayers.makePlayer
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
         )
 
         player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/failing.wav"), importerDismissalDelay: .zero))

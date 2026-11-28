@@ -10,15 +10,15 @@ struct PlaybackRegressionTests {
     @Test("Pause cancels startup while startup is fetching hardware info")
     func pauseWhileStartupHardwareFetchIsPending() async throws {
         let gate = PlaybackHardwareFetchGate()
-        let operation = RecordingRegressionPlaybackOperation()
+        let players = RecordingPlayerFactory()
         let (controller, state) = makeController(
-            operation: operation,
+            players: players,
             fetchHardwareInfo: { await gate.fetch() }
         )
         controller.send(.loadFile(url: trackURL("first"), importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
         controller.send(.stop)
-        let playCountBeforeRestart = operation.playCount
+        let playCountBeforeRestart = players.playCount
 
         gate.armed = true
         controller.send(.togglePlayPause)
@@ -31,7 +31,7 @@ struct PlaybackRegressionTests {
 
         #expect(!state.isPlaying)
         #expect(!controller.isStartingPlayback)
-        #expect(operation.playCount == playCountBeforeRestart)
+        #expect(players.playCount == playCountBeforeRestart)
         #expect(state.statusMessage == "Paused")
         controller.send(.stop)
     }
@@ -61,7 +61,7 @@ struct PlaybackRegressionTests {
 
     @Test("A cancelled load's late failure cannot change newer playback")
     func staleLoadFailureMustNotDowngradeNewPlayback() async throws {
-        let loader = GatedFailureLoadOperation()
+        let loader = GatedFailureTrackLoader()
         let (controller, state) = makeController(loader: loader)
         controller.send(.loadFile(url: trackURL("broken"), importerDismissalDelay: .zero))
         await loader.waitUntilBlocked()
@@ -82,7 +82,7 @@ struct PlaybackRegressionTests {
     func failedReplacementMustKeepCurrentURLConsistent() async {
         let good = trackURL("good")
         let (controller, state) = makeController(
-            loader: RoutingStubLoadFileOperation(dataByURL: [good: regressionAudioData(good)])
+            loader: RoutingStubTrackLoader(dataByURL: [good: regressionAudioData(good)])
         )
         controller.send(.loadFile(url: good, importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
@@ -99,7 +99,7 @@ struct PlaybackRegressionTests {
         defer { try? TemporaryFolder.remove(folder) }
         let tracks = ["01-first.wav", "02-broken.wav"].map { folder.appending(path: $0) }
         let (controller, state) = makeController(
-            loader: RoutingStubLoadFileOperation(dataByURL: [tracks[0]: regressionAudioData(tracks[0])]),
+            loader: RoutingStubTrackLoader(dataByURL: [tracks[0]: regressionAudioData(tracks[0])]),
             scanner: DelayedFolderScanner(delay: 0, tracks: tracks)
         )
         controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
@@ -115,7 +115,7 @@ struct PlaybackRegressionTests {
 
     @Test("Failed first load does not commit a playlist")
     func failedFirstLoadHasNoCurrentTrack() async {
-        let (controller, state) = makeController(loader: RoutingStubLoadFileOperation(dataByURL: [:]))
+        let (controller, state) = makeController(loader: RoutingStubTrackLoader(dataByURL: [:]))
         controller.send(.loadFile(url: trackURL("bad"), importerDismissalDelay: .zero))
         await controller.waitForCurrentActivity()
 
@@ -127,19 +127,19 @@ struct PlaybackRegressionTests {
 
     @Test("Seeking or skipping backward from finished preserves the new position", arguments: [false, true])
     func seekingBackFromFinishedMustNotRewindOnPlay(skipBackward: Bool) async throws {
-        let operation = RecordingRegressionPlaybackOperation()
+        let players = RecordingPlayerFactory()
         let progressTracker = RecordingPlaybackProgressTracker()
         let url = trackURL("good")
         let state = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: operation,
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
         )
         let controller = PlaybackController(
             stateStore: state,
             engine: engine,
             trackPreparer: TrackPreparationService(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [url: regressionAudioData(url)])
+                trackLoader: RoutingStubTrackLoader(dataByURL: [url: regressionAudioData(url)])
             ),
             progressTracker: progressTracker,
             fetchHardwareInfo: { defaultDeviceInfo }
@@ -162,9 +162,9 @@ struct PlaybackRegressionTests {
         controller.send(.togglePlayPause)
         await controller.waitForCurrentActivity()
 
-        #expect(!operation.lastWasAtEnd)
-        #expect(abs(operation.lastStartTime - expectedTime) < 0.001)
-        #expect(operation.lastStartTime > 0)
+        let startTime = try #require(players.lastPlayStartTime)
+        #expect(abs(startTime - expectedTime) < 0.001)
+        #expect(startTime > 0)
         controller.send(.stop)
     }
 
@@ -190,9 +190,11 @@ struct PlaybackRegressionTests {
     func refusedSampleRateShowsResamplingAfterStartup() async {
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                syncSampleRateOperation: RefusingSampleRateOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(
+                    currentSampleRate: 44_100,
+                    setRateError: SampleRateManagerError.settlingTimedOut(targetRate: 96_000, currentRate: 44_100)
+                ),
+                makePlayer: StubAudioPlayer.make
             ),
             progressTracker: RecordingPlaybackProgressTracker(),
             hardwareObserver: StubAudioHardwareObserver(),
@@ -201,7 +203,7 @@ struct PlaybackRegressionTests {
                 currentSampleRate: 44_100,
                 supportedSampleRates: [44_100, 96_000]
             )),
-            loadFileOperation: StubLoadFileOperation(sampleRate: 96_000)
+            trackLoader: StubTrackLoader(sampleRate: 96_000)
         )
         player.send(.loadFile(url: trackURL("good"), importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
@@ -218,7 +220,7 @@ struct PlaybackRegressionTests {
         defer { try? TemporaryFolder.remove(folder) }
         let tracks = ["01-first.wav", "02-second.wav", "03-third.wav"].map { folder.appending(path: $0) }
         let (controller, state) = makeController(
-            loader: DelayedPlaylistLoadOperation(),
+            loader: DelayedPlaylistTrackLoader(),
             scanner: DelayedFolderScanner(delay: 0, tracks: tracks)
         )
         controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
@@ -238,22 +240,22 @@ struct PlaybackRegressionTests {
     }
 
     private func makeController(
-        loader: any LoadFileOperationProtocol = StubLoadFileOperation(sampleRate: 44_100),
-        operation: any PlaybackControlOperationProtocol = RecordingRegressionPlaybackOperation(),
+        loader: any AudioTrackLoading = StubTrackLoader(sampleRate: 44_100),
+        players: RecordingPlayerFactory = RecordingPlayerFactory(),
         scanner: any AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo? = { defaultDeviceInfo }
     ) -> (PlaybackController, PlaybackStateStore) {
         let state = PlaybackStateStore()
         let engine = AudioPlaybackEngine(
-            playbackControlOperation: operation,
-            sampleRateManager: StubSampleRateManager()
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: players.makePlayer
         )
         let controller = PlaybackController(
             stateStore: state,
             engine: engine,
             trackPreparer: TrackPreparationService(
                 folderScanner: scanner,
-                loadFileOperation: loader
+                trackLoader: loader
             ),
             progressTracker: RecordingPlaybackProgressTracker(),
             fetchHardwareInfo: fetchHardwareInfo
@@ -291,34 +293,11 @@ private final class PlaybackHardwareFetchGate {
     }
 }
 
-/// Playback operations are synchronous and invoked by the main-actor engine.
-private final class RecordingRegressionPlaybackOperation: PlaybackControlOperationProtocol, @unchecked Sendable {
-    private(set) var playCount = 0
-    private(set) var pauseCount = 0
-    private(set) var lastWasAtEnd = false
-    private(set) var lastStartTime = 0.0
-
-    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
-        playCount += 1
-        lastWasAtEnd = isAtEnd
-        if isAtEnd { player.currentTime = 0 }
-        lastStartTime = player.currentTime
-    }
-
-    func pause(player: AVAudioPlayer) {
-        pauseCount += 1
-    }
-
-    func stop(player: AVAudioPlayer) {
-        player.currentTime = 0
-    }
-}
-
-private actor GatedFailureLoadOperation: LoadFileOperationProtocol {
+private actor GatedFailureTrackLoader: AudioTrackLoading {
     private var continuation: CheckedContinuation<Void, Never>?
     private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         if url.lastPathComponent == "broken.wav" {
             await withCheckedContinuation {
                 continuation = $0
@@ -342,18 +321,12 @@ private actor GatedFailureLoadOperation: LoadFileOperationProtocol {
     }
 }
 
-private struct DelayedPlaylistLoadOperation: LoadFileOperationProtocol {
-    func execute(from url: URL) async throws -> LoadedAudioData {
+private struct DelayedPlaylistTrackLoader: AudioTrackLoading {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         if url.lastPathComponent == "02-second.wav" {
             try await Task.sleep(for: .seconds(1))
         }
         return regressionAudioData(url)
-    }
-}
-
-private struct RefusingSampleRateOperation: SyncSampleRateOperationProtocol {
-    func execute(audioInfo: AudioInfo, sampleRateManager: SampleRateManaging) async throws {
-        throw SampleRateManagerError.settlingTimedOut(targetRate: audioInfo.sampleRate, currentRate: 44_100)
     }
 }
 

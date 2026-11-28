@@ -30,7 +30,7 @@ struct TrackPreparationServiceTests {
     func loadAudioDataRunsOffMainThread() async throws {
         let recorder = LoadExecutionThreadRecorder()
         let service = TrackPreparationService(
-            loadFileOperation: ThreadRecordingLoadFileOperation(recorder: recorder)
+            trackLoader: ThreadRecordingTrackLoader(recorder: recorder)
         )
 
         _ = try await service.loadAudioData(from: URL(fileURLWithPath: "/tmp/track.wav"))
@@ -79,14 +79,15 @@ struct TrackPreparationServiceTests {
 
     @Test("Cancellation during loadAudioData surfaces as CancellationError, not PlaybackError")
     func loadCancellationSurfacesAsCancellationError() async throws {
-        let operation = CancellableLoadFileOperation()
-        let service = TrackPreparationService(loadFileOperation: operation)
+        let trackLoader = GatedTrackLoader()
+        let service = TrackPreparationService(trackLoader: trackLoader)
 
         let loadTask = Task {
             try await service.loadAudioData(from: URL(fileURLWithPath: "/tmp/cancelled.wav"))
         }
-        operation.cancelRequested = true
+        await trackLoader.waitUntilBlocked()
         loadTask.cancel()
+        await trackLoader.release()
 
         await #expect(throws: CancellationError.self) {
             try await loadTask.value
@@ -226,10 +227,10 @@ private actor LoadExecutionThreadRecorder {
     }
 }
 
-private struct ThreadRecordingLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
+private struct ThreadRecordingTrackLoader: AudioTrackLoading {
     let recorder: LoadExecutionThreadRecorder
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         await recorder.record(currentThreadIsMain())
         let probePlayer = try AVAudioPlayer(data: WaveData.make(), fileTypeHint: "wav")
         return LoadedAudioData(
@@ -247,17 +248,34 @@ private struct ThreadRecordingLoadFileOperation: LoadFileOperationProtocol, @unc
     }
 }
 
-private final class CancellableLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
-    var cancelRequested: Bool = false
+private actor GatedTrackLoader: AudioTrackLoading {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
-        try Task.checkCancellation()
-
-        while !cancelRequested {
-            try await Task.sleep(for: .milliseconds(5))
-            try Task.checkCancellation()
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
+        await withCheckedContinuation {
+            continuation = $0
+            blockedWaiters.forEach { $0.resume() }
+            blockedWaiters.removeAll()
         }
+        // Metadata readers may return a fallback title even when cancelled.
+        return LoadedAudioData(
+            data: Data(),
+            fileName: url.lastPathComponent,
+            fileExtension: "wav",
+            displayTitle: url.lastPathComponent,
+            sampleRate: 44_100,
+            duration: 1
+        )
+    }
 
-        throw PlaybackError.loadingCancelled
+    func waitUntilBlocked() async {
+        guard continuation == nil else { return }
+        await withCheckedContinuation { blockedWaiters.append($0) }
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
     }
 }

@@ -28,16 +28,16 @@ public protocol TrackPreparing: Sendable {
 public struct TrackPreparationService: TrackPreparing {
     private let folderScanner: AudioPlaylistFolderScanning
     private let audioFileClassifier: PlayableAudioFileClassifying
-    private let loadFileOperation: LoadFileOperationProtocol
+    private let trackLoader: AudioTrackLoading
 
     public init(
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         audioFileClassifier: PlayableAudioFileClassifying = UTTypeAudioFileClassifier(),
-        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(trackLoader: AudioTrackLoader())
+        trackLoader: AudioTrackLoading = AudioTrackLoader()
     ) {
         self.folderScanner = folderScanner
         self.audioFileClassifier = audioFileClassifier
-        self.loadFileOperation = loadFileOperation
+        self.trackLoader = trackLoader
     }
 
     public func resolvePlaylist(for source: TrackLoadSource) async throws -> ScopedPlaylist {
@@ -68,7 +68,7 @@ public struct TrackPreparationService: TrackPreparing {
             try Task.checkCancellation()
 
             do {
-                let audioData = try await loadFileOperation.execute(from: url)
+                let audioData = try await trackLoader.loadAudioData(from: url)
                 try Task.checkCancellation()
                 return audioData
             } catch is CancellationError {
@@ -76,7 +76,7 @@ public struct TrackPreparationService: TrackPreparing {
             } catch let error as PlaybackError {
                 // Propagate cooperative cancellation as plain `CancellationError`
                 // rather than surfacing a cancelled load as a user-facing error.
-                if Task.isCancelled || error == .loadingCancelled {
+                if Task.isCancelled {
                     throw CancellationError()
                 }
                 throw error

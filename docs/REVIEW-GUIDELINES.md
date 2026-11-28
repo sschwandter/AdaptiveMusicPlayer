@@ -70,7 +70,7 @@ Prefer a pragmatic architecture:
 - `PlaybackController` owns app-level orchestration.
 - `PlaybackSessionState` is the authoritative UI-facing state.
 - Reducer-style transitions remain the default way to update that state.
-- Services and engine operations stay narrow and focused.
+- Services and engine components stay narrow and focused.
 - Views consume presentation models and send commands instead of owning playback rules.
 
 Review should reinforce those boundaries rather than chase abstract purity.

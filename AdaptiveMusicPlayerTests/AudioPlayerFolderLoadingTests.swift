@@ -19,8 +19,8 @@ struct AudioPlayerFolderLoadingTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
@@ -47,8 +47,8 @@ struct AudioPlayerFolderLoadingTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
@@ -85,8 +85,8 @@ struct AudioPlayerFolderLoadingTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
@@ -167,12 +167,12 @@ struct AudioPlayerFolderLoadingTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+            trackLoader: RoutingStubTrackLoader(dataByURL: [
                 firstURL: LoadedAudioData(
                     data: WaveData.make(),
                     fileName: "01-first.wav",
@@ -221,8 +221,8 @@ struct AudioPlayerFolderLoadingTests {
         let delayedTrack = rootFolder.appending(path: "album/delayed.wav")
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
@@ -250,8 +250,8 @@ struct AudioPlayerFolderLoadingTests {
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: SucceedingPlaybackControlOperation(),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(),
+                makePlayer: StubAudioPlayer.make
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()

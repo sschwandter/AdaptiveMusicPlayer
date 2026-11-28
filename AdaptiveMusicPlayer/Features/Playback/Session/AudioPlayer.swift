@@ -55,7 +55,7 @@ final class AudioPlayer {
         hardwareObserver: AudioHardwareObserving = CoreAudioHardwareObserver(),
         hardwareInfoProvider: AudioHardwareInfoProviding = CoreAudioHardwareInfoProvider(),
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
-        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(trackLoader: AudioTrackLoader()),
+        trackLoader: AudioTrackLoading = AudioTrackLoader(),
         finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
     ) {
         self.finderItemRevealer = finderItemRevealer
@@ -68,7 +68,7 @@ final class AudioPlayer {
 
         let resolvedPreparer = trackPreparer ?? TrackPreparationService(
             folderScanner: folderScanner,
-            loadFileOperation: loadFileOperation
+            trackLoader: trackLoader
         )
 
         self.controller = PlaybackController(

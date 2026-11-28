@@ -7,20 +7,78 @@ import Foundation
 final class StubAudioPlayer: AVAudioPlayer {
     var playResult: Bool
     var playCallCount = 0
+    var pauseCallCount = 0
+    var stopCallCount = 0
+    private(set) var lastPlayStartTime: TimeInterval?
+    private var storedCurrentTime: TimeInterval = 0
 
-    init(playResult: Bool = true) throws {
+    init(
+        data: Data = WaveData.make(),
+        fileTypeHint: String = "wav",
+        playResult: Bool = true
+    ) throws {
         self.playResult = playResult
-        try super.init(data: WaveData.make(), fileTypeHint: "wav")
+        try super.init(data: data, fileTypeHint: fileTypeHint)
+    }
+
+    override var currentTime: TimeInterval {
+        get { storedCurrentTime }
+        set { storedCurrentTime = newValue }
+    }
+
+    override func prepareToPlay() -> Bool {
+        true
     }
 
     override func play() -> Bool {
         playCallCount += 1
+        lastPlayStartTime = storedCurrentTime
         return playResult
     }
 
+    override func pause() {
+        pauseCallCount += 1
+    }
+
     override func stop() {
-        super.stop()
-        currentTime = 0
+        stopCallCount += 1
+    }
+
+    @MainActor
+    static func make(data: Data, fileTypeHint: String) throws -> AVAudioPlayer {
+        try StubAudioPlayer(data: data, fileTypeHint: fileTypeHint)
+    }
+}
+
+@MainActor
+final class RecordingPlayerFactory {
+    var playResult: Bool
+    private(set) var createdPlayers: [StubAudioPlayer] = []
+
+    init(playResult: Bool = true) {
+        self.playResult = playResult
+    }
+
+    var playCount: Int {
+        createdPlayers.reduce(0) { $0 + $1.playCallCount }
+    }
+
+    var lastPlayStartTime: TimeInterval? {
+        createdPlayers.reversed().compactMap(\.lastPlayStartTime).first
+    }
+
+    var latestPlayer: StubAudioPlayer? {
+        createdPlayers.last
+    }
+
+    func makePlayer(data: Data, fileTypeHint: String) throws -> AVAudioPlayer {
+        let player = try StubAudioPlayer(
+            data: data,
+            fileTypeHint: fileTypeHint,
+            playResult: playResult
+        )
+        createdPlayers.append(player)
+        return player
     }
 }
 
@@ -47,10 +105,41 @@ struct StubAudioHardwareInfoProvider: AudioHardwareInfoProviding {
 }
 
 actor StubSampleRateManager: SampleRateManaging {
-    func getCurrentSampleRate() async -> Double? { 44_100 }
-    func setSampleRate(_ rate: Double) async throws {}
+    private let currentSampleRate: Double?
+    private let setRateDelay: Duration?
+    private let setRateError: (any Error)?
+
+    init(
+        currentSampleRate: Double? = 44_100,
+        setRateDelay: Duration? = nil,
+        setRateError: (any Error)? = nil
+    ) {
+        self.currentSampleRate = currentSampleRate
+        self.setRateDelay = setRateDelay
+        self.setRateError = setRateError
+    }
+
+    func getCurrentSampleRate() async -> Double? {
+        currentSampleRate
+    }
+
+    func setSampleRate(_ rate: Double) async throws {
+        if let setRateDelay {
+            try await Task.sleep(for: setRateDelay)
+            try Task.checkCancellation()
+        }
+        if let setRateError {
+            throw setRateError
+        }
+    }
+
     func getCurrentDeviceInfo() async -> AudioDeviceInfo? {
-        AudioDeviceInfo(name: "Test Device", currentSampleRate: 44_100, supportedSampleRates: [44_100])
+        guard let currentSampleRate else { return nil }
+        return AudioDeviceInfo(
+            name: "Test Device",
+            currentSampleRate: currentSampleRate,
+            supportedSampleRates: [currentSampleRate]
+        )
     }
 }
 
@@ -112,16 +201,16 @@ final class RecordingPlaybackProgressTracker: PlaybackProgressTracking {
     }
 }
 
-struct StubLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
+struct StubTrackLoader: AudioTrackLoading {
     let sampleRate: Double
     let displayTitle: String?
 
-    init(sampleRate: Double, player: AVAudioPlayer? = nil, displayTitle: String? = nil) {
+    init(sampleRate: Double, displayTitle: String? = nil) {
         self.sampleRate = sampleRate
         self.displayTitle = displayTitle
     }
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         LoadedAudioData(
             data: WaveData.make(),
             fileName: url.lastPathComponent,
@@ -133,7 +222,7 @@ struct StubLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
     }
 }
 
-struct RoutingStubLoadFileOperation: LoadFileOperationProtocol, @unchecked Sendable {
+struct RoutingStubTrackLoader: AudioTrackLoading {
     let dataByURL: [URL: LoadedAudioData]
 
     init(dataByURL: [URL: LoadedAudioData]) {
@@ -142,83 +231,11 @@ struct RoutingStubLoadFileOperation: LoadFileOperationProtocol, @unchecked Senda
         )
     }
 
-    func execute(from url: URL) async throws -> LoadedAudioData {
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
         guard let data = dataByURL[canonicalTestFileURL(url)] else {
             throw PlaybackError.loadFailed("Missing stub data for \(url.path)")
         }
         return data
-    }
-}
-
-struct SucceedingPlaybackControlOperation: PlaybackControlOperationProtocol {
-    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
-        if isAtEnd {
-            player.currentTime = 0
-        }
-    }
-
-    func pause(player: AVAudioPlayer) {}
-
-    func stop(player: AVAudioPlayer) {
-        player.currentTime = 0
-    }
-}
-
-final class RecordingPlaybackControlOperation: PlaybackControlOperationProtocol, @unchecked Sendable {
-    private let lock = NSLock()
-    private var recordedPlayIsAtEnd: [Bool] = []
-    private var recordedPlayStartTimes: [TimeInterval] = []
-
-    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
-        if isAtEnd {
-            player.currentTime = 0
-        }
-        lock.lock()
-        recordedPlayIsAtEnd.append(isAtEnd)
-        recordedPlayStartTimes.append(player.currentTime)
-        lock.unlock()
-    }
-
-    func pause(player: AVAudioPlayer) {}
-
-    func stop(player: AVAudioPlayer) {
-        player.currentTime = 0
-    }
-
-    var playCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedPlayIsAtEnd.count
-    }
-
-    var lastPlayIsAtEnd: Bool? {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedPlayIsAtEnd.last
-    }
-
-    var lastPlayStartTime: TimeInterval? {
-        lock.lock()
-        defer { lock.unlock() }
-        return recordedPlayStartTimes.last
-    }
-}
-
-struct FailingPlaybackControlOperation: PlaybackControlOperationProtocol {
-    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
-        throw PlaybackError.playbackStartFailed
-    }
-    func pause(player: AVAudioPlayer) {}
-    func stop(player: AVAudioPlayer) {}
-}
-
-struct DelayedSyncSampleRateOperation: SyncSampleRateOperationProtocol {
-    let delay: Duration
-
-    func execute(audioInfo: AudioInfo, sampleRateManager: SampleRateManaging) async throws {
-        try await Task.sleep(for: delay)
-        try Task.checkCancellation()
-        try await sampleRateManager.setSampleRate(audioInfo.sampleRate)
     }
 }
 

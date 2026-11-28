@@ -47,7 +47,7 @@ The main application target, located under `AdaptiveMusicPlayer/`.
 
 ### AdaptiveMusicPlayerCore (Framework)
 The playback framework target, located under `AdaptiveMusicPlayerCore/`.
-- Contains playback domain models, the passive synchronous playback engine and its operations, off-main-actor loading services, and Core Audio hardware management.
+- Contains playback domain models, the passive synchronous playback engine, off-main-actor loading services, and Core Audio hardware management.
 - Does not contain SwiftUI presentation or app command routing.
 
 For the authoritative contributor-focused walkthrough of both targets, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

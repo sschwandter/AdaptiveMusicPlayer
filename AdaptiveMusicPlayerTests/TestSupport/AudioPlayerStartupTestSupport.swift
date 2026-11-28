@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct StartupTestContext {
     let player: AudioPlayer
-    let playbackControl: RecordingPlaybackControlOperation
+    let players: RecordingPlayerFactory
     let firstURL: URL
     let secondURL: URL?
 
@@ -42,17 +42,19 @@ struct StartupTestContext {
             )
         }
 
-        let playbackControl = RecordingPlaybackControlOperation()
-        self.playbackControl = playbackControl
+        let players = RecordingPlayerFactory()
+        self.players = players
         player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                playbackControlOperation: playbackControl,
-                syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: syncDelay),
-                sampleRateManager: StubSampleRateManager()
+                sampleRateManager: StubSampleRateManager(
+                    currentSampleRate: 96_000,
+                    setRateDelay: syncDelay
+                ),
+                makePlayer: players.makePlayer
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
-            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: dataByURL)
+            trackLoader: RoutingStubTrackLoader(dataByURL: dataByURL)
         )
     }
 
