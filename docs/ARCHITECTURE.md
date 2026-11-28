@@ -56,7 +56,7 @@ Non-responsibilities:
 
 ## Current Structure
 
-The project is organized by feature area under `Playback/`, with a small app shell under `AdaptiveMusicPlayer/App/`.
+The app target is organized into a small macOS shell under `AdaptiveMusicPlayer/App/` and feature slices under `AdaptiveMusicPlayer/Features/` (currently `Features/Playback/`, split cleanly into `Session/`, `Presentation/`, and `Views/`). `AdaptiveMusicPlayerCore/` holds the framework playback modules under `Playback/`.
 
 ### App Layer
 
@@ -66,47 +66,49 @@ The project is organized by feature area under `Playback/`, with a small app she
   window-scoped, playback continues when the window closes, and reopening it
   binds back to the live session state. The `Window` scene (instead of
   `WindowGroup`) means there is exactly one player window.
-- `AdaptiveMusicPlayer/App/Commands/PlaybackCommands.swift`
+- `AdaptiveMusicPlayer/App/PlaybackCommands.swift`
   Defines menu items and keyboard shortcuts and dispatches them to the focused player scene.
-- `AdaptiveMusicPlayer/Playback/UI/PlaybackCommandActions.swift`
-  Defines the focused-value bridge used to expose window-local playback actions from `ContentView` to the app command layer.
+- `AdaptiveMusicPlayer/App/PlaybackCommandActions.swift`
+  Defines the focused-value bridge used to expose window-local playback actions from `ContentView` to `PlaybackCommands`.
 
-### Playback UI Layer
+### Playback Feature (`AdaptiveMusicPlayer/Features/Playback/`)
 
-- `AdaptiveMusicPlayer/Playback/UI/ContentView.swift`
-  Main player interface. It binds to the app-owned `AudioPlayer` passed in by the app shell, presents file and folder importers, accepts file/folder drops, and publishes focused command actions for the active window.
-- `AdaptiveMusicPlayer/Playback/UI/AudioPlayer.swift`
+#### Session (no SwiftUI)
+
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayer.swift`
   Acts as the `@Observable` view model used by SwiftUI. It exposes projected UI state (derived entirely from `AudioPlayerStateStore`) plus a single `send(_:)` command entry point for the view layer.
-
-### UI Coordination
-
-- `AdaptiveMusicPlayer/Playback/UI/Coordination/AudioPlayerSessionController.swift`
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerSessionController.swift`
   Central app-level orchestrator for loading, playlist navigation, playback commands, sample-rate startup, progress tracking, and periodic hardware refresh. Owns one replaceable async transition slot (`activeTransitionTask` + `transitionGeneration`) so loads and playback starts are mutually exclusive and stale async work cannot commit.
-- `AdaptiveMusicPlayer/Playback/UI/Coordination/PlaybackPolicy.swift`
+- `AdaptiveMusicPlayer/Features/Playback/Session/PlaybackPolicy.swift`
   Centralizes app-level playback behavior rules (currently unified autoplay decisions across file loads, folder loads, drops, playlist navigation, playlist row selection, and natural track finish), keeping `AudioPlayerCommand` limited to pure user intent.
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerHardwareMonitor.swift`
+  Observes Core Audio hardware changes with latest-wins refresh ordering and provides pure hardware snapshots for atomic transition commits.
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerCommand.swift`
+  Defines the command set sent from SwiftUI into the session controller.
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerSessionState.swift`
+  Holds the authoritative UI-facing session state and its state-slice types (including playback state, loading/startup activity, playlist session, hardware diagnostics, progress, seek latch, and volume).
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerSessionReducer.swift`
+  Pure reducer applying atomic session actions to `AudioPlayerSessionState`.
+- `AdaptiveMusicPlayer/Features/Playback/Session/AudioPlayerStateStore.swift`
+  Stores `@Observable` session state, maintains `PlaybackCommandCapabilities`, and exposes presentation helpers to the rest of the UI layer.
 
 App-level playback rules and state live solely in `AudioPlayerSessionController`, `PlaybackPolicy`, and `AudioPlayerSessionState`. `AudioPlaybackEngine` does not maintain a second playback state machine or push event stream.
 
-### UI State And Presentation
+#### Presentation (no SwiftUI)
 
-- `AdaptiveMusicPlayer/Playback/UI/State/AudioPlayerSessionState.swift`
-  Holds the authoritative UI-facing session state (including playback state, loading/startup activity, playlist session, hardware diagnostics, progress, seek latch, and volume).
-- `AdaptiveMusicPlayer/Playback/UI/State/AudioPlayerSessionReducer.swift`
-  Pure reducer applying atomic session actions to `AudioPlayerSessionState`.
-- `AdaptiveMusicPlayer/Playback/UI/State/AudioPlayerStateStore.swift`
-  Stores `@Observable` session state and exposes presentation helpers to the rest of the UI layer.
-- `AdaptiveMusicPlayer/Playback/UI/State/AudioPlayerCommand.swift`
-  Defines the command set sent from SwiftUI into the session controller.
-- `AdaptiveMusicPlayer/Playback/UI/State/AudioPlayerPresentationTypes.swift`
-  Defines UI-facing presentation data types.
-- `AdaptiveMusicPlayer/Playback/UI/Presentation/ContentViewStatePresenter.swift`
+- `AdaptiveMusicPlayer/Features/Playback/Presentation/ContentViewState.swift`
+  Defines view-facing display projection structs (`ContentViewState`, `SampleRateBannerPresentation`, `TransportControlsPresentation`, `PlaylistBrowserPresentation`, `PlaylistTrackRow`).
+- `AdaptiveMusicPlayer/Features/Playback/Presentation/ContentViewStatePresenter.swift`
   Builds the main `ContentViewState` projection used by the view.
-- `AdaptiveMusicPlayer/Playback/UI/Presentation/PlayerStatusPresenter.swift`
+- `AdaptiveMusicPlayer/Features/Playback/Presentation/PlayerStatusPresenter.swift`
   Builds status and error presentation outputs.
-- `AdaptiveMusicPlayer/Playback/UI/Presentation/SampleRatePresenter.swift`
+- `AdaptiveMusicPlayer/Features/Playback/Presentation/SampleRatePresenter.swift`
   Builds sample-rate diagnostics and banner state.
-- `AdaptiveMusicPlayer/Playback/UI/Workflow/AudioPlayerHardwareMonitor.swift`
-  Observes Core Audio hardware changes with latest-wins refresh ordering and provides pure hardware snapshots for atomic transition commits.
+
+#### Views (SwiftUI)
+
+- `AdaptiveMusicPlayer/Features/Playback/Views/ContentView.swift`
+  Main player interface. It binds to the app-owned `AudioPlayer` passed in by the app shell, presents file and folder importers, accepts file/folder drops, and publishes focused command actions for the active window.
 
 ### Core Domain
 
