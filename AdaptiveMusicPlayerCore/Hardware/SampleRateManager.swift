@@ -64,6 +64,9 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
             return
         }
 
+        // Core Audio rate switches complete asynchronously on the hardware;
+        // wait for the nominal rate to settle before `AVAudioPlayer` prepares
+        // and starts so playback does not lock onto the old device rate.
         try device.setNominalSampleRate(targetRate)
         try await waitForSampleRateToSettle(targetRate, on: device)
     }

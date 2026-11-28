@@ -120,7 +120,8 @@ struct ContentView: View {
     }
 
     private func handleImportedURL(_ url: URL, target: ImportTarget?) {
-        // Let the picker dismiss before file access begins.
+        // Give the SwiftUI fileImporter sheet a moment to finish dismissing before
+        // starting security-scoped file/folder access (drag-and-drop and tests pass `.zero`).
         switch target {
         case .folder:
             player.send(.loadFolder(url: url, importerDismissalDelay: .milliseconds(50)))

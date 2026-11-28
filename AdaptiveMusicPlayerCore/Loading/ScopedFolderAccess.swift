@@ -1,5 +1,10 @@
 import Foundation
 
+/// RAII owner of a sandbox security-scoped folder grant, released in `deinit`.
+///
+/// Validates directory readability rather than requiring `startAccessing` to
+/// return `true` so non-sandboxed paths and test folders work identically, and
+/// only calls `stopAccessing` when a security scope was actually acquired.
 public final class ScopedFolderAccess: @unchecked Sendable {
     public let folderURL: URL
     private let usesSecurityScope: Bool

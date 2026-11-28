@@ -60,17 +60,16 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         stopTracking()
         let myGeneration = generation
 
-        // Weak reference to avoid retention cycles
+        // Capture weakly so the polling loop exits if the player is replaced and deallocated.
         weak let weakPlayer = player
         trackedPlayer = player
         player.delegate = self
 
-        // Use Timer.publish as an AsyncSequence for modern Swift concurrency
         let timerSequence = Timer.publish(every: updateInterval, on: .main, in: .common)
             .autoconnect()
             .values
 
-        // Track if we've already terminated to avoid duplicate terminal events
+        // Prevent duplicate terminal events if delegate callbacks and timer shutdown race.
         var hasTerminated = false
 
         onPlaybackFinished = {
@@ -87,7 +86,6 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
             continuation.finish()
         }
 
-        // Process timer updates
         for await _ in timerSequence {
             guard !Task.isCancelled, !hasTerminated else { break }
 
@@ -95,7 +93,6 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
                 break
             }
 
-            // Update current time from player
             let currentTime = currentPlayer.currentTime
             continuation.yield(.progress(currentTime))
         }

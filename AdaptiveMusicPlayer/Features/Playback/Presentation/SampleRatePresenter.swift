@@ -116,6 +116,8 @@ struct SampleRatePresenter {
             )
         }
 
+        // Hardware rate switching only runs when playback starts, so stay
+        // neutral before Play instead of showing a premature mismatch warning.
         if !input.isPlaying && !input.isAttemptingPlaybackStart && hasMismatch {
             return SampleRateBannerPresentation(
                 title: "Ready",
@@ -206,6 +208,8 @@ struct SampleRatePresenter {
     }
 
     private func deviceSupportsFileSampleRate(for input: SampleRatePresentationInput) -> Bool {
+        // Prefer Core Audio's raw min-max ranges over the expanded display list
+        // so devices advertising continuous ranges match any rate within bounds.
         if !input.supportedHardwareSampleRateRanges.isEmpty {
             return SampleRateSupport.isSupported(
                 input.fileSampleRate,

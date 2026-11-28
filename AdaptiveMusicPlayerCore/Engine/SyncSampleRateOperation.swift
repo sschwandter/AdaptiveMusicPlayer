@@ -6,7 +6,7 @@ public protocol SyncSampleRateOperationProtocol: Sendable {
     /// - Parameters:
     ///   - audioInfo: Audio file information containing the target sample rate
     ///   - sampleRateManager: Manager for hardware sample rate control
-    /// - Throws: PlaybackError if sync fails
+    /// - Throws: `SampleRateManagerError` or a Core Audio error if sync fails
     func execute(audioInfo: AudioInfo, sampleRateManager: SampleRateManaging) async throws
 }
 

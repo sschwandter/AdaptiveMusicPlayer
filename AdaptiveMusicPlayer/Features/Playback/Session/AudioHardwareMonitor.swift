@@ -6,6 +6,8 @@ final class AudioHardwareMonitor {
     private let stateStore: PlaybackStateStore
     private let hardwareObserver: AudioHardwareObserving
     private let hardwareInfoProvider: AudioHardwareInfoProviding
+    // Monotonic counter for latest-wins ordering so a slower Core Audio query
+    // finishing late cannot overwrite a newer device snapshot.
     private var refreshGeneration: UInt64 = 0
 
     init(

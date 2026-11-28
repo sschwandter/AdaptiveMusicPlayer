@@ -9,10 +9,11 @@ import Foundation
 ///   active at a time, guarded by a single monotonic `transitionGeneration`.
 /// - Entering activity states (`.scanningFolder`, `.loadingTrack`,
 ///   `.startingPlayback`) are dispatched synchronously before spawning any
-///   `Task`, so an immediately cancelled transition emits nothing.
-/// - Off-main preparation and sample-rate sync never mutate `engine` or
-///   `stateStore`; commits happen synchronously on `@MainActor` with zero
-///   `await`s after one `isCurrentTransition` check.
+///   `Task`, so the UI updates immediately and a task cancelled before it
+///   starts exits without re-entering that state.
+/// - Async preparation and sample-rate sync never replace `engine`'s player or
+///   committed `activePlaylist`; commits happen synchronously on `@MainActor`
+///   with zero `await`s after one `isCurrentTransition` check.
 @MainActor
 final class PlaybackController {
     private enum Constants {
@@ -177,6 +178,9 @@ final class PlaybackController {
             hasActivePlaybackIntent: hasActivePlaybackIntent
         )
         let generation = beginTransition(autoplays: autoplayOnSuccess)
+        // Stop outgoing audio immediately, while keeping the installed player
+        // and `activePlaylist` intact until commit so cancellation or failure
+        // leaves the previous track ready at 0:00 without rollback logic.
         _ = engine.stop()
         stopPlaybackLifetimeTasks()
         dispatch(.loadStarted(preservedAudioInfo: engine.currentAudioInfo, phase: initialPhase))
@@ -252,6 +256,7 @@ final class PlaybackController {
     }
 
     private func startPlayback() {
+        // Play does not preempt an in-flight load or duplicate an active startup.
         guard !stateStore.isLoading, !stateStore.isStartingPlayback else { return }
         guard let audioInfo = stateStore.currentAudioInfo, engine.hasActivePlayer else {
             showError(.noFileLoaded)
@@ -282,6 +287,8 @@ final class PlaybackController {
 
     private func pause() {
         if stateStore.isStartingPlayback {
+            // `AVAudioPlayer` has not started yet (still syncing sample rate or
+            // fetching hardware info), so cancel startup instead of calling `engine.pause()`.
             cancelActiveTransition()
             stopPlaybackLifetimeTasks()
             dispatchStatus(statusPresenter.presentInfo(message: "Paused"))
@@ -402,6 +409,9 @@ final class PlaybackController {
     private func startPlaybackLifetimeTasks() {
         stopPlaybackLifetimeTasks()
 
+        // Safety-net poll alongside `AudioHardwareMonitor`: some DACs and
+        // drivers change sample rate or output state without firing a Core Audio
+        // property callback, so refresh periodically while audio is playing.
         hardwareRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Constants.hardwareRefreshInterval)

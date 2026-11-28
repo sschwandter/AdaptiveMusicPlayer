@@ -60,6 +60,7 @@ struct PlaybackSessionReducer {
 
         case .playbackStarting:
             nextState.activity = .startingPlayback
+            // Clear stale errors when playback is started or retried.
             if nextState.status.kind == .error {
                 nextState.status = StatusPresentationState()
             }
@@ -116,6 +117,8 @@ struct PlaybackSessionReducer {
         case .seekFinished(let time):
             nextState.isSeeking = false
             nextState.currentTime = time
+            // Leaving `.finished` ensures a subsequent Play resumes from the
+            // seeked position instead of rewinding to 0 via `isAtEnd`.
             if case .finished(let audioInfo) = nextState.playback, time < audioInfo.duration {
                 nextState.playback = .ready(audioInfo)
             }

@@ -28,7 +28,6 @@ public final class SecurityScopedFileLoader: AudioFileLoading {
     public init() {}
 
     public func load(url: URL) async throws -> LoadedAudioFile {
-        // Check cancellation before starting
         guard !Task.isCancelled else {
             throw CancellationError()
         }
@@ -42,17 +41,18 @@ public final class SecurityScopedFileLoader: AudioFileLoading {
             }
         }
 
-        // Load file data (memory-mapped when safe to avoid full heap copies for large lossless tracks)
+        // Memory-map when safe to avoid full heap copies for large lossless tracks.
         let data: Data
         do {
             data = try Data(contentsOf: url, options: .mappedIfSafe)
         } catch let error as CocoaError where !didAccessScopedResource && error.code == .fileReadNoPermission {
+            // Only map permission failures without a security scope to `cannotAccessFile`;
+            // let other errors (such as missing files) keep their underlying cause.
             throw LoaderError.cannotAccessFile
         } catch {
             throw error
         }
 
-        // Check cancellation after expensive operation
         guard !Task.isCancelled else {
             throw CancellationError()
         }

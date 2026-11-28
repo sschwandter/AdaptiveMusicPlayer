@@ -29,6 +29,13 @@ struct PlaybackCommandCapabilities: Equatable {
     }
 }
 
+/// `@Observable` owner of authoritative playback session state and derived
+/// menu command capabilities.
+///
+/// Kept separate from `AudioPlayer` so `PlaybackController` and
+/// `AudioHardwareMonitor` can dispatch state updates without retaining the
+/// view model, and so `commandCapabilities` is tracked independently of
+/// high-frequency `sessionState` progress updates.
 @MainActor
 @Observable
 final class PlaybackStateStore {
