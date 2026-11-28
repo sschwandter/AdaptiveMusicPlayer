@@ -59,6 +59,10 @@
 
 /* Begin PBXFileReference section */
 		A00000000000000000000002 /* AdaptiveMusicPlayerCore.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = AdaptiveMusicPlayerCore.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000031 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
+		A00000000000000000000032 /* CHANGELOG.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CHANGELOG.md; sourceTree = "<group>"; };
+		A00000000000000000000033 /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
+		A00000000000000000000034 /* SECURITY.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = SECURITY.md; sourceTree = "<group>"; };
 		F8C938B52EA40C9E00E18E93 /* AdaptiveMusicPlayer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AdaptiveMusicPlayer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F8C938C22EA40C9F00E18E93 /* AdaptiveMusicPlayerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AdaptiveMusicPlayerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F8C938CC2EA40C9F00E18E93 /* AdaptiveMusicPlayerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AdaptiveMusicPlayerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -68,6 +72,11 @@
 		A00000000000000000000022 /* AdaptiveMusicPlayerCore */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = AdaptiveMusicPlayerCore;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000030 /* docs */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = docs;
 			sourceTree = "<group>";
 		};
 		F8C938B72EA40C9E00E18E93 /* AdaptiveMusicPlayer */ = {
@@ -121,6 +130,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		A00000000000000000000035 /* Docs */ = {
+			isa = PBXGroup;
+			children = (
+				A00000000000000000000030 /* docs */,
+				A00000000000000000000031 /* README.md */,
+				A00000000000000000000032 /* CHANGELOG.md */,
+				A00000000000000000000033 /* CONTRIBUTING.md */,
+				A00000000000000000000034 /* SECURITY.md */,
+			);
+			name = Docs;
+			sourceTree = "<group>";
+		};
 		F8C938AC2EA40C9E00E18E93 = {
 			isa = PBXGroup;
 			children = (
@@ -128,6 +149,7 @@
 				A00000000000000000000022 /* AdaptiveMusicPlayerCore */,
 				F8C938C52EA40C9F00E18E93 /* AdaptiveMusicPlayerTests */,
 				F8C938CF2EA40C9F00E18E93 /* AdaptiveMusicPlayerUITests */,
+				A00000000000000000000035 /* Docs */,
 				F8C938B62EA40C9E00E18E93 /* Products */,
 			);
 			sourceTree = "<group>";
