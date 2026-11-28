@@ -34,8 +34,12 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
         var onHeightOverflow: ((CGFloat) -> Void)?
         var onScreenChange: (() -> Void)?
         private var lastWindowSize: CGSize = .zero
+        private var isFitting = false
+        private var pendingFitWorkItem: DispatchWorkItem?
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
+            pendingFitWorkItem?.cancel()
+            pendingFitWorkItem = nil
             if let oldWindow = window {
                 NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: oldWindow)
                 NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: oldWindow)
@@ -62,18 +66,25 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
         }
 
         @objc private func windowDidChangeScreen() {
-            onScreenChange?()
+            DispatchQueue.main.async { [weak self] in
+                self?.onScreenChange?()
+            }
         }
 
         @objc private func windowDidResize() {
-            guard let window else { return }
+            guard !isFitting, let window else { return }
             let currentSize = window.frame.size
             guard abs(currentSize.width - lastWindowSize.width) > 0.5
                 || abs(currentSize.height - lastWindowSize.height) > 0.5 else { return }
 
             lastWindowSize = currentSize
-            DispatchQueue.main.async { [weak self, weak window] in
-                guard let self, let window, let screen = window.screen ?? NSScreen.main else { return }
+            pendingFitWorkItem?.cancel()
+
+            let workItem = DispatchWorkItem { [weak self, weak window] in
+                guard let self, !self.isFitting, let window,
+                      let screen = window.screen ?? NSScreen.main else { return }
+                self.pendingFitWorkItem = nil
+
                 let overflow = window.frame.height - screen.visibleFrame.height
                 if overflow > 0.5 {
                     self.onHeightOverflow?(ceil(overflow))
@@ -84,9 +95,27 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
                     || abs(target.minY - window.frame.minY) > 0.5
                     || abs(target.height - window.frame.height) > 0.5 else { return }
 
+                // Use non-blocking `NSAnimationContext` instead of `setFrame(_:display:animate: true)`:
+                // `animate: true` pumps a nested modal run loop synchronously, which lets
+                // intermediate resize notifications and SwiftUI updates re-enter AppKit layout.
+                self.isFitting = true
                 self.lastWindowSize = target.size
-                window.setFrame(target, display: true, animate: true)
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.2
+                    window.animator().setFrame(target, display: true)
+                }, completionHandler: { [weak self, weak window] in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        if let window {
+                            self.lastWindowSize = window.frame.size
+                        }
+                        self.isFitting = false
+                    }
+                })
             }
+
+            pendingFitWorkItem = workItem
+            DispatchQueue.main.async(execute: workItem)
         }
     }
 }
