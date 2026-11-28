@@ -108,7 +108,17 @@ App-level playback rules and state live solely in `AudioPlayerSessionController`
 #### Views (SwiftUI)
 
 - `AdaptiveMusicPlayer/Features/Playback/Views/ContentView.swift`
-  Main player interface. It binds to the app-owned `AudioPlayer` passed in by the app shell, presents file and folder importers, accepts file/folder drops, and publishes focused command actions for the active window.
+  Main player window shell. Binds to the app-owned `AudioPlayer`, wires file/folder importers, drag-and-drop, and focused command actions, and composes the playback subviews.
+- `AdaptiveMusicPlayer/Features/Playback/Views/PlayerHeaderCardView.swift`
+  Track header card with metadata title, Finder context menu, file/folder picker buttons, playlist position badge, and scrub slider (owning local scrub state).
+- `AdaptiveMusicPlayer/Features/Playback/Views/SampleRateBannerView.swift`
+  Renders the sample-rate status banner and loading indicator from `SampleRateBannerPresentation`.
+- `AdaptiveMusicPlayer/Features/Playback/Views/TransportControlsView.swift`
+  Transport glass button bar and volume slider pill.
+- `AdaptiveMusicPlayer/Features/Playback/Views/PlaylistBrowserView.swift`
+  Scrollable playlist browser card and track rows.
+- `AdaptiveMusicPlayer/Features/Playback/Views/PlaybackTheme.swift`
+  Color-scheme-aware palette, card surface styles, and ambient background view.
 
 ### Core Domain
 
