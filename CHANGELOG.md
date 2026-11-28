@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.9.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.8.0...AdaptiveMusicPlayer-v0.9.0) (2026-11-28)
+
+
+### Features
+
+* auto-start playback on file and folder load via unified PlaybackPolicy ([942587b](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/942587bc0672ca54c0241af0281a96552b7827ee))
+* keep player window within screen bounds on resize ([f38df54](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/f38df54daeb2f1e13e8876e1b96f33df1c4312f2))
+* load playlist track titles asynchronously after load ([33ef5f0](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/33ef5f0eef12c265897ff20f5d9a8a5b37086e58))
+
+
+### Bug Fixes
+
+* address remaining UI command, CI script, and test review issues ([9064ddd](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/9064dddda995abf7f8fd02a7d29a39dee3e455ce))
+* avoid layout recursion when fitting window to screen on resize ([a23935d](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a23935d5e2e9a87f835a226dea6695e5e9724a15))
+* Fixes and cleanups ([d6f88b9](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/d6f88b9d49917a26bc384f2a5683067840e4673a))
+* harden playback failure handling, sample-rate ranges, and UI updates ([d5234a6](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/d5234a632179d54ee503215c1c220b83b7507c74))
+* resolve playback lifecycle and playlist review findings ([3980e2a](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/3980e2ab0a76d2e7db4cc9c5e7c1ec42eab2e7a5))
+
 ## [0.8.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.7.4...AdaptiveMusicPlayer-v0.8.0) (2026-07-10)
 
 
