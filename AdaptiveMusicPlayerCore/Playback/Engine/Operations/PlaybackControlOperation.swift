@@ -1,41 +1,31 @@
 import Foundation
 import AVFoundation
 
-/// Protocol for controlling playback state
+/// Protocol for controlling AVAudioPlayer playback
 public protocol PlaybackControlOperationProtocol: Sendable {
     /// Start or resume playback
     /// - Parameters:
     ///   - player: The audio player instance
-    ///   - audioInfo: Audio file information
     ///   - isAtEnd: Whether playback is at the end (finished state)
-    /// - Returns: New playback state after starting playback
     /// - Throws: PlaybackError if playback cannot be started
-    func play(player: AVAudioPlayer, audioInfo: AudioInfo, isAtEnd: Bool) throws -> EnginePlaybackState
+    func play(player: AVAudioPlayer, isAtEnd: Bool) throws
 
     /// Pause playback
-    /// - Parameters:
-    ///   - player: The audio player instance
-    ///   - audioInfo: Audio file information
-    /// - Returns: New playback state after pausing
-    /// - Throws: PlaybackError if playback cannot be paused
-    func pause(player: AVAudioPlayer, audioInfo: AudioInfo) throws -> EnginePlaybackState
+    /// - Parameter player: The audio player instance
+    func pause(player: AVAudioPlayer)
 
     /// Stop playback and reset to beginning
-    /// - Parameters:
-    ///   - player: The audio player instance
-    ///   - audioInfo: Audio file information
-    /// - Returns: New playback state after stopping
-    func stop(player: AVAudioPlayer, audioInfo: AudioInfo) -> EnginePlaybackState
+    /// - Parameter player: The audio player instance
+    func stop(player: AVAudioPlayer)
 }
 
-/// Operation for controlling playback state
-/// Handles play, pause, and stop operations with state validation
-/// Stateless — no @MainActor needed; always called from @MainActor via AudioPlaybackEngine
+/// Stateless AVAudioPlayer playback control operations.
+/// Always invoked on `@MainActor` via `AudioPlaybackEngine`.
 public final class PlaybackControlOperation: PlaybackControlOperationProtocol {
 
     public init() {}
 
-    public func play(player: AVAudioPlayer, audioInfo: AudioInfo, isAtEnd: Bool) throws -> EnginePlaybackState {
+    public func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
         if isAtEnd {
             player.currentTime = 0
         }
@@ -48,18 +38,14 @@ public final class PlaybackControlOperation: PlaybackControlOperationProtocol {
         guard player.play() else {
             throw PlaybackError.playbackStartFailed
         }
-
-        return .playing(audioInfo)
     }
 
-    public func pause(player: AVAudioPlayer, audioInfo: AudioInfo) throws -> EnginePlaybackState {
+    public func pause(player: AVAudioPlayer) {
         player.pause()
-        return .paused(audioInfo)
     }
 
-    public func stop(player: AVAudioPlayer, audioInfo: AudioInfo) -> EnginePlaybackState {
+    public func stop(player: AVAudioPlayer) {
         player.stop()
         player.currentTime = 0
-        return .ready(audioInfo)
     }
 }

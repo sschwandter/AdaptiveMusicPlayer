@@ -21,7 +21,7 @@ struct AudioPlayerFolderLoadingTests {
             engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
@@ -47,17 +47,13 @@ struct AudioPlayerFolderLoadingTests {
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
 
         player.send(.navigatePlaylist(next: true, autoplay: true))
         await player.waitForCurrentLoad()
-        try await waitUntil(timeout: .milliseconds(500)) {
-            player.contentViewState.currentTrackTitle == "02-second.wav" &&
-                player.contentViewState.isPlaying
-        }
 
         #expect(player.contentViewState.currentTrackTitle == "02-second.wav")
         #expect(player.contentViewState.playlistTrackPosition == "2 of 2")
@@ -65,7 +61,7 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.hasLoadedFile == true)
     }
 
-    @Test("Dropped file and folder combine into one sorted playlist that replaces the old one and autoplays")
+    @Test("Dropped file and folder combine into one deduplicated sorted playlist that replaces the old one and autoplays")
     func droppedItemsBuildCombinedSortedPlaylistAndAutoplay() async throws {
         let rootFolder = try TemporaryFolder.make()
         defer { try? TemporaryFolder.remove(rootFolder) }
@@ -73,7 +69,8 @@ struct AudioPlayerFolderLoadingTests {
         let looseFile = rootFolder.appending(path: "zz-loose.wav")
         try TemporaryFolder.writeWaveFile(at: looseFile)
         let album = rootFolder.appending(path: "album")
-        try TemporaryFolder.writeWaveFile(at: album.appending(path: "01-first.wav"))
+        let firstInAlbum = album.appending(path: "01-first.wav")
+        try TemporaryFolder.writeWaveFile(at: firstInAlbum)
         try TemporaryFolder.writeWaveFile(at: album.appending(path: "02-second.wav"))
         let notes = rootFolder.appending(path: "notes.txt")
         try Data("not audio".utf8).write(to: notes)
@@ -85,21 +82,20 @@ struct AudioPlayerFolderLoadingTests {
             ),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
         // Existing single-track playlist that the drop must replace.
         player.send(.loadFile(url: looseFile, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
         #expect(player.contentViewState.playlistTrackPosition == "1 of 1")
 
-        player.send(.loadDroppedItems(urls: [looseFile, album, notes]))
+        // Include `firstInAlbum` alongside `album` to confirm deduplication keeps unique ForEach IDs.
+        player.send(.loadDroppedItems(urls: [looseFile, album, firstInAlbum, notes]))
         await player.waitForCurrentLoad()
-        try await waitUntil(timeout: .milliseconds(500)) {
-            player.contentViewState.isPlaying
-        }
 
         #expect(player.contentViewState.playlist.tracks.map(\.title)
             == ["01-first.wav", "02-second.wav", "zz-loose.wav"])
+        #expect(Set(player.contentViewState.playlist.tracks.map(\.id)).count == 3)
         #expect(player.contentViewState.playlistTrackPosition == "1 of 3")
         #expect(player.contentViewState.currentTrackTitle == "01-first.wav")
         #expect(player.contentViewState.isPlaying == true)
@@ -117,7 +113,7 @@ struct AudioPlayerFolderLoadingTests {
             engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
         player.send(.loadDroppedItems(urls: [notes]))
         await player.waitForCurrentLoad()
@@ -135,20 +131,19 @@ struct AudioPlayerFolderLoadingTests {
         try FileManager.default.createDirectory(
             at: rootFolder.appending(path: "empty-album"),
             withIntermediateDirectories: true
-         )
+        )
 
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
 
         #expect(player.contentViewState.hasLoadedFile == false)
         #expect(player.contentViewState.isLoading == false)
-        // When folder loading fails, currentTrackTitle should be nil (no file loaded)
         #expect(player.contentViewState.currentTrackTitle == nil)
     }
 
@@ -163,30 +158,28 @@ struct AudioPlayerFolderLoadingTests {
         try TemporaryFolder.writeWaveFile(at: secondURL)
 
         let player = AudioPlayer(
-            engine: AudioPlaybackEngine(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
-                    firstURL: LoadedAudioData(
-                        data: WaveData.make(),
-                        fileName: "01-first.wav",
-                        fileExtension: "wav",
-                        displayTitle: "Opening Track",
-                        sampleRate: 44_100,
-                        duration: 1
-                     ),
-                    secondURL: LoadedAudioData(
-                        data: WaveData.make(),
-                        fileName: "02-second.wav",
-                        fileExtension: "wav",
-                        displayTitle: "Finale",
-                        sampleRate: 44_100,
-                        duration: 1
-                     )
-                 ]),
-                sampleRateManager: StubSampleRateManager()
-             ),
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
             hardwareObserver: StubAudioHardwareObserver(),
-            hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: [
+                firstURL: LoadedAudioData(
+                    data: WaveData.make(),
+                    fileName: "01-first.wav",
+                    fileExtension: "wav",
+                    displayTitle: "Opening Track",
+                    sampleRate: 44_100,
+                    duration: 1
+                ),
+                secondURL: LoadedAudioData(
+                    data: WaveData.make(),
+                    fileName: "02-second.wav",
+                    fileExtension: "wav",
+                    displayTitle: "Finale",
+                    sampleRate: 44_100,
+                    duration: 1
+                )
+            ])
+        )
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         await player.waitForCurrentLoad()
@@ -197,8 +190,6 @@ struct AudioPlayerFolderLoadingTests {
         player.send(.selectPlaylistTrack(index: 1))
         await player.waitForCurrentLoad()
 
-        // After selecting track, currentTrackTitle should be the display title "Finale"
-        // Note: The track is loaded via RoutingStubLoadFileOperation which returns displayTitle "Finale"
         #expect(player.contentViewState.currentTrackTitle == "Finale")
         #expect(player.contentViewState.playlistTrackPosition == "2 of 2")
         #expect(player.contentViewState.playlist.tracks.count == 2)
@@ -220,7 +211,7 @@ struct AudioPlayerFolderLoadingTests {
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider(),
             folderScanner: DelayedFolderScanner(delay: 0.15, tracks: [delayedTrack])
-         )
+        )
 
         player.send(.loadFolder(url: rootFolder, importerDismissalDelay: .zero))
         player.send(.loadFile(url: replacementURL, importerDismissalDelay: .zero))
@@ -229,7 +220,6 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.currentTrackTitle == "replacement.wav")
         #expect(player.contentViewState.isLoading == false)
         #expect(player.contentViewState.hasLoadedFile == true)
-        // After successful load, status message should indicate ready to play
         #expect(player.contentViewState.sampleRateBanner.title == "Ready" || player.contentViewState.sampleRateBanner.title == "Matched")
     }
 
@@ -244,10 +234,8 @@ struct AudioPlayerFolderLoadingTests {
             engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()),
             hardwareObserver: StubAudioHardwareObserver(),
             hardwareInfoProvider: StubAudioHardwareInfoProvider()
-         )
+        )
 
-        // `onChange:` is @Sendable, so a captured mutable Bool needs a lock
-        // under Swift 6 strict concurrency.
         let didObserveChange = OSAllocatedUnfairLock(initialState: false)
         withObservationTracking {
             _ = player.contentViewState

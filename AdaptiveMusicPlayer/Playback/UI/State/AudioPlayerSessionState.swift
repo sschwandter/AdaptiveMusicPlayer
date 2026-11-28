@@ -1,11 +1,6 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
-struct PendingTrackLoad {
-    let playlistSession: PlaylistSession
-    let autoplayOnSuccess: Bool
-}
-
 struct AudioPlayerSessionState {
     var playback: PlaybackPresentationState = .idle
     var activity: LoadingPresentationState = .idle
@@ -16,7 +11,6 @@ struct AudioPlayerSessionState {
     var volume: Double = 1.0
     var isSeeking: Bool = false
     var displayTitlesByTrackURL: [URL: String] = [:]
-    var pendingTrackLoad: PendingTrackLoad?
 
     var duration: Double { playback.audioInfo?.duration ?? 0 }
     var statusMessage: String { status.message }
@@ -33,7 +27,12 @@ struct AudioPlayerSessionState {
     var hardwareDeviceName: String { hardware.deviceName }
     var supportedHardwareSampleRates: [Double] { hardware.supportedSampleRates }
     var isLoading: Bool { activity.isActive }
+    var isStartingPlayback: Bool { activity == .startingPlayback }
     var isPlaying: Bool { playback.isPlaying }
+    var isFinished: Bool {
+        if case .finished = playback { return true }
+        return false
+    }
     var playlistSession: PlaylistSession? {
         get { playlist.session }
         set { playlist.session = newValue }

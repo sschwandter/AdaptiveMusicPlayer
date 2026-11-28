@@ -15,48 +15,29 @@ struct SampleRatePresentationInput {
 struct SampleRatePresentationOutput {
     let hasMismatch: Bool
     let hardwareDeviceDisplayName: String
-    let supportedHardwareSampleRatesDescription: String
     let banner: SampleRateBannerPresentation
-    let routeDescription: String
-    let compactExplanation: String?
-    let showsSupportedRatesHint: Bool
     let statusDetail: String
 }
 
 struct SampleRatePresenter {
     func build(from input: SampleRatePresentationInput) -> SampleRatePresentationOutput {
         let hardwareDeviceDisplayName = hardwareDeviceDisplayName(for: input)
-        let supportedRatesDescription = supportedHardwareSampleRatesDescription(for: input)
         let hasMismatch = hasSampleRateMismatch(for: input)
-        let routeDescription = sampleRateRouteDescription(for: input)
         let statusDetail = sampleRateStatusDetail(
             for: input,
             hardwareDeviceDisplayName: hardwareDeviceDisplayName,
-            supportedHardwareSampleRatesDescription: supportedRatesDescription,
             hasMismatch: hasMismatch
         )
         let banner = sampleRateBannerPresentation(
             for: input,
             statusDetail: statusDetail,
-            routeDescription: routeDescription,
             hasMismatch: hasMismatch
         )
-        let compactExplanation = compactSampleRateExplanation(
-            for: input,
-            hardwareDeviceDisplayName: hardwareDeviceDisplayName,
-            hasMismatch: hasMismatch
-        )
-        let showsSupportedRatesHint = input.fileSampleRate > 0 &&
-            (hasMismatch || input.supportedHardwareSampleRates.isEmpty)
 
         return SampleRatePresentationOutput(
             hasMismatch: hasMismatch,
             hardwareDeviceDisplayName: hardwareDeviceDisplayName,
-            supportedHardwareSampleRatesDescription: supportedRatesDescription,
             banner: banner,
-            routeDescription: routeDescription,
-            compactExplanation: compactExplanation,
-            showsSupportedRatesHint: showsSupportedRatesHint,
             statusDetail: statusDetail
         )
     }
@@ -80,7 +61,6 @@ struct SampleRatePresenter {
     private func sampleRateBannerPresentation(
         for input: SampleRatePresentationInput,
         statusDetail: String,
-        routeDescription: String,
         hasMismatch: Bool
     ) -> SampleRateBannerPresentation {
         if input.hasError {
@@ -133,6 +113,8 @@ struct SampleRatePresenter {
             )
         }
 
+        let routeDescription = sampleRateRouteDescription(for: input)
+
         if deviceSupportsFileSampleRate(for: input) {
             guard input.isAttemptingPlaybackStart else {
                 return SampleRateBannerPresentation(
@@ -167,28 +149,9 @@ struct SampleRatePresenter {
         return "\(fileRate) -> \(hardwareRate)"
     }
 
-    private func compactSampleRateExplanation(
-        for input: SampleRatePresentationInput,
-        hardwareDeviceDisplayName: String,
-        hasMismatch: Bool
-    ) -> String? {
-        guard input.fileSampleRate > 0 else { return nil }
-        guard input.hardwareSampleRate > 0 else {
-            return "Could not read the current hardware sample rate."
-        }
-        guard hasMismatch else { return nil }
-
-        if !deviceSupportsFileSampleRate(for: input) {
-            return "\(hardwareDeviceDisplayName) does not advertise \(Self.formatSampleRate(input.fileSampleRate))."
-        }
-
-        return "\(hardwareDeviceDisplayName) supports \(Self.formatSampleRate(input.fileSampleRate)), but has not switched yet."
-    }
-
     private func sampleRateStatusDetail(
         for input: SampleRatePresentationInput,
         hardwareDeviceDisplayName: String,
-        supportedHardwareSampleRatesDescription: String,
         hasMismatch: Bool
     ) -> String {
         guard input.fileSampleRate > 0 else {
@@ -206,7 +169,8 @@ struct SampleRatePresenter {
         if !input.supportedHardwareSampleRates.isEmpty &&
             !Self.sampleRate(input.fileSampleRate, isWithin: input.supportedHardwareSampleRates)
         {
-            return "\(hardwareDeviceDisplayName) does not advertise support for \(Self.formatSampleRate(input.fileSampleRate)). Supported rates: \(supportedHardwareSampleRatesDescription)."
+            let supportedRatesDescription = supportedHardwareSampleRatesDescription(for: input)
+            return "\(hardwareDeviceDisplayName) does not advertise support for \(Self.formatSampleRate(input.fileSampleRate)). Supported rates: \(supportedRatesDescription)."
         }
 
         let mismatch = "\(hardwareDeviceDisplayName) supports \(Self.formatSampleRate(input.fileSampleRate)), but the hardware is still at \(Self.formatSampleRate(input.hardwareSampleRate))."

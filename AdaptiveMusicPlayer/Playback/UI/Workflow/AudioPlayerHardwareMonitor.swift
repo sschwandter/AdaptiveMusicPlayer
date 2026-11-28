@@ -6,6 +6,7 @@ final class AudioPlayerHardwareMonitor {
     private let stateStore: AudioPlayerStateStore
     private let hardwareObserver: AudioHardwareObserving
     private let hardwareInfoProvider: AudioHardwareInfoProviding
+    private var refreshGeneration: UInt64 = 0
 
     init(
         stateStore: AudioPlayerStateStore,
@@ -36,8 +37,21 @@ final class AudioPlayerHardwareMonitor {
         }
     }
 
+    func stopObserving() {
+        hardwareObserver.stopObserving()
+    }
+
+    /// Pure read used by session transitions so fresh hardware info can be
+    /// fetched off the critical commit path and applied atomically.
+    func fetchHardwareInfo() async -> AudioDeviceInfo? {
+        await hardwareInfoProvider.getCurrentAudioDeviceInfo()
+    }
+
     func refreshHardwareInfo() async {
+        refreshGeneration &+= 1
+        let generation = refreshGeneration
         let deviceInfo = await hardwareInfoProvider.getCurrentAudioDeviceInfo()
+        guard generation == refreshGeneration else { return }
         stateStore.dispatch(.hardwareInfoChanged(deviceInfo))
     }
 }

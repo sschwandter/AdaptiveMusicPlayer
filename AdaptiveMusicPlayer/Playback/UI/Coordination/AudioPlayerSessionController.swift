@@ -1,6 +1,18 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
+/// Central app-level orchestrator for loading, playlist navigation, playback
+/// control, sample-rate startup, and playback lifetime tasks.
+///
+/// Design invariants:
+/// - At most one async transition (load, playback start, or load+autoplay) is
+///   active at a time, guarded by a single monotonic `transitionGeneration`.
+/// - Entering activity states (`.scanningFolder`, `.loadingTrack`,
+///   `.startingPlayback`) are dispatched synchronously before spawning any
+///   `Task`, so an immediately cancelled transition emits nothing.
+/// - Off-main preparation and sample-rate sync never mutate `engine` or
+///   `stateStore`; commits happen synchronously on `@MainActor` with zero
+///   `await`s after one `isCurrentTransition` check.
 @MainActor
 final class AudioPlayerSessionController {
     private enum Constants {
@@ -10,67 +22,50 @@ final class AudioPlayerSessionController {
 
     private let stateStore: AudioPlayerStateStore
     private let engine: AudioPlaybackEngine
+    private let trackPreparer: TrackPreparing
     private let progressTracker: PlaybackProgressTracking
-    private let loadCoordinator: AudioPlayerLoadCoordinator
-    private let startupCoordinator: PlaybackStartupCoordinator
     private let statusPresenter: PlayerStatusPresenter
-    private let refreshHardwareInfo: @MainActor () async -> Void
-    private let currentVolume: @MainActor () -> Double
+    private let fetchHardwareInfo: @MainActor () async -> AudioDeviceInfo?
 
-    // AsyncStream progress tracking tasks
+    // Single replaceable async transition slot (load / playback startup)
+    private var activeTransitionTask: Task<Void, Never>?
+    private var transitionGeneration: UInt64 = 0
+    private var activeTransitionAutoplays = false
+
+    // Long-lived tasks owned strictly by the active `.playing` state
     private var progressTrackingTask: Task<Void, Never>?
     private var hardwareRefreshTask: Task<Void, Never>?
-    private var engineSubscriptionTask: Task<Void, Never>?
 
     init(
         stateStore: AudioPlayerStateStore,
         engine: AudioPlaybackEngine,
+        trackPreparer: TrackPreparing = TrackPreparationService(),
         progressTracker: PlaybackProgressTracking,
-        loadCoordinator: AudioPlayerLoadCoordinator,
-        startupCoordinator: PlaybackStartupCoordinator = PlaybackStartupCoordinator(),
-        refreshHardwareInfo: @escaping @MainActor () async -> Void,
-        currentVolume: @escaping @MainActor () -> Double,
+        fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo?,
         statusPresenter: PlayerStatusPresenter = PlayerStatusPresenter()
     ) {
         self.stateStore = stateStore
         self.engine = engine
+        self.trackPreparer = trackPreparer
         self.progressTracker = progressTracker
-        self.loadCoordinator = loadCoordinator
-        self.startupCoordinator = startupCoordinator
-        self.refreshHardwareInfo = refreshHardwareInfo
-        self.currentVolume = currentVolume
+        self.fetchHardwareInfo = fetchHardwareInfo
         self.statusPresenter = statusPresenter
-
-        startEngineSubscription()
     }
 
     var isStartingPlayback: Bool {
-        startupCoordinator.isStartingPlayback
+        stateStore.isStartingPlayback
     }
 
     func waitForCurrentActivity() async {
-        await loadCoordinator.waitForCurrentLoad()
-        await startupCoordinator.waitForCurrentStartup()
+        while let task = activeTransitionTask {
+            await task.value
+        }
     }
 
     deinit {
-        engineSubscriptionTask?.cancel()
+        activeTransitionTask?.cancel()
         progressTrackingTask?.cancel()
         hardwareRefreshTask?.cancel()
-    }
-
-    private func startEngineSubscription() {
-        engineSubscriptionTask?.cancel()
-        // Capture the stream by value so the long-lived consumer task does not
-        // retain the controller. Re-acquire `self` weakly each iteration so that
-        // once the controller is released the loop exits and the task completes.
-        let eventStream = engine.eventStream
-        engineSubscriptionTask = Task { @MainActor [weak self] in
-            for await event in eventStream {
-                guard let self else { return }
-                self.dispatch(.engineEventReceived(event))
-            }
-        }
     }
 
     func send(_ command: AudioPlayerCommand) {
@@ -100,56 +95,47 @@ final class AudioPlayerSessionController {
         case .selectPlaylistTrack(let index):
             selectPlaylistTrack(
                 at: index,
-                shouldAutoplay: stateStore.isPlaying || isStartingPlayback ||
-                    stateStore.sessionState.pendingTrackLoad?.autoplayOnSuccess == true
+                shouldAutoplay: stateStore.isPlaying
+                    || stateStore.isStartingPlayback
+                    || activeTransitionAutoplays
             )
         case .revealCurrentTrackInFinder:
-            // Handled entirely by AudioPlayer before reaching the controller;
-            // it never owns playback state, so there is nothing to do here.
+            // Handled by AudioPlayer before reaching the controller.
             break
         case .setVolume(let volume):
-            engine.setVolume(volume)
+            let clampedVolume = engine.setVolume(volume)
+            dispatch(.volumeChanged(clampedVolume))
         }
     }
 
-    private func loadFile(url: URL, importerDismissalDelay: Duration) {
-        guard let playlistSession = PlaylistSession.singleTrack(url) else { return }
+    // MARK: - Loading
 
-        loadCoordinator.loadFile(
-            url: url,
-            playlistSession: playlistSession,
+    private func loadFile(url: URL, importerDismissalDelay: Duration) {
+        guard let pendingSession = PlaylistSession.singleTrack(url) else { return }
+
+        startLoadTransition(
+            source: .file(url),
+            initialPhase: .loadingTrack(pendingSession),
             importerDismissalDelay: importerDismissalDelay,
-            loadTrack: { [engine] trackURL in
-                try await engine.loadFile(from: trackURL)
-            },
-            handleEvent: { [weak self] event in
-                await self?.handleLoadEvent(event)
-            }
+            autoplayOnSuccess: false
         )
     }
 
     private func loadFolder(url: URL, importerDismissalDelay: Duration) {
-        loadCoordinator.loadFolder(
-            url: url,
+        startLoadTransition(
+            source: .folder(url),
+            initialPhase: .scanningFolder,
             importerDismissalDelay: importerDismissalDelay,
-            loadTrack: { [engine] trackURL in
-                try await engine.loadFile(from: trackURL)
-            },
-            handleEvent: { [weak self] event in
-                await self?.handleLoadEvent(event)
-            }
+            autoplayOnSuccess: false
         )
     }
 
     private func loadDroppedItems(urls: [URL]) {
-        loadCoordinator.loadDroppedItems(
-            urls: urls,
-            loadTrack: { [engine] trackURL in
-                try await engine.loadFile(from: trackURL)
-            },
-            handleEvent: { [weak self] event in
-                await self?.handleLoadEvent(event)
-            }
+        startLoadTransition(
+            source: .droppedItems(urls),
+            initialPhase: .scanningFolder,
+            importerDismissalDelay: .zero,
+            autoplayOnSuccess: true
         )
     }
 
@@ -163,8 +149,10 @@ final class AudioPlayerSessionController {
 
         guard let nextPlaylistSession else { return false }
 
-        loadPlaylistTrack(
-            playlistSession: nextPlaylistSession,
+        startLoadTransition(
+            source: .playlistTrack(nextPlaylistSession),
+            initialPhase: .loadingTrack(nextPlaylistSession),
+            importerDismissalDelay: .zero,
             autoplayOnSuccess: autoplay
         )
         return true
@@ -172,32 +160,144 @@ final class AudioPlayerSessionController {
 
     private func selectPlaylistTrack(at index: Int, shouldAutoplay: Bool) {
         guard let playlistSession = stateStore.playlistSession,
+              (playlistSession.currentIndex != index || stateStore.isLoading),
               let nextPlaylistSession = playlistSession.movingToTrack(at: index) else { return }
 
-        // Rows belong to the committed playlist. A pending selection may be
-        // replaced, including by clicking back on the currently loaded track.
-        let selectedURL = stateStore.sessionState.pendingTrackLoad?.playlistSession.currentTrackURL
-            ?? playlistSession.currentTrackURL
-        guard selectedURL != nextPlaylistSession.currentTrackURL else { return }
-
-        loadPlaylistTrack(
-            playlistSession: nextPlaylistSession,
+        startLoadTransition(
+            source: .playlistTrack(nextPlaylistSession),
+            initialPhase: .loadingTrack(nextPlaylistSession),
+            importerDismissalDelay: .zero,
             autoplayOnSuccess: shouldAutoplay
         )
     }
 
+    private func startLoadTransition(
+        source: TrackLoadSource,
+        initialPhase: AudioPlayerLoadPhase,
+        importerDismissalDelay: Duration,
+        autoplayOnSuccess: Bool
+    ) {
+        let generation = beginTransition(autoplays: autoplayOnSuccess)
+        _ = engine.stop()
+        stopPlaybackLifetimeTasks()
+        dispatch(.loadStarted(preservedAudioInfo: engine.currentAudioInfo, phase: initialPhase))
+
+        runTransition(generation: generation) { [weak self] in
+            guard let self else { return }
+            try await self.performLoad(
+                source: source,
+                importerDismissalDelay: importerDismissalDelay,
+                autoplayOnSuccess: autoplayOnSuccess,
+                generation: generation
+            )
+        }
+    }
+
+    private func performLoad(
+        source: TrackLoadSource,
+        importerDismissalDelay: Duration,
+        autoplayOnSuccess: Bool,
+        generation: UInt64
+    ) async throws {
+        if importerDismissalDelay > .zero {
+            try await Task.sleep(for: importerDismissalDelay)
+            guard isCurrentTransition(generation) else { return }
+        }
+
+        let playlistSession = try await trackPreparer.resolvePlaylist(for: source)
+        guard isCurrentTransition(generation) else { return }
+
+        if source.requiresFolderScan {
+            dispatch(.loadPhaseUpdated(.loadingTrack(playlistSession)))
+        }
+
+        let audioData = try await trackPreparer.loadAudioData(from: playlistSession.currentTrackURL)
+        let hardwareInfo = await fetchHardwareInfo()
+        guard isCurrentTransition(generation) else { return }
+
+        // Atomic synchronous commit on @MainActor (zero awaits):
+        let audioInfo = try engine.install(
+            audioData: audioData,
+            volume: stateStore.sessionState.volume
+        )
+        dispatch(
+            .trackCommitted(
+                playlistSession: playlistSession,
+                url: playlistSession.currentTrackURL,
+                audioInfo: audioInfo,
+                hardwareInfo: hardwareInfo
+            )
+        )
+        showReadyStatus(for: audioInfo)
+
+        if autoplayOnSuccess {
+            dispatch(.playbackStarting)
+            try await performPlaybackStart(for: audioInfo, generation: generation)
+        }
+    }
+
+    // MARK: - Playback Control
+
     private func togglePlayPause() {
-        if stateStore.isPlaying || isStartingPlayback {
+        if stateStore.isPlaying || stateStore.isStartingPlayback {
             pause()
         } else {
             startPlayback()
         }
     }
 
+    private func startPlayback() {
+        guard !stateStore.isLoading, !stateStore.isStartingPlayback else { return }
+        guard let audioInfo = stateStore.currentAudioInfo, engine.hasActivePlayer else {
+            showError(.noFileLoaded)
+            return
+        }
+
+        let generation = beginTransition(autoplays: false)
+        dispatch(.playbackStarting)
+
+        runTransition(generation: generation) { [weak self] in
+            guard let self else { return }
+            try await self.performPlaybackStart(for: audioInfo, generation: generation)
+        }
+    }
+
+    private func performPlaybackStart(for audioInfo: AudioInfo, generation: UInt64) async throws {
+        try await engine.syncSampleRateIfNeeded(for: audioInfo)
+        let hardwareInfo = await fetchHardwareInfo()
+        guard isCurrentTransition(generation) else { return }
+
+        // Atomic synchronous commit on @MainActor (zero awaits):
+        let isAtEnd = stateStore.isFinished
+        let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
+        dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
+        showPlayingStatus()
+        startPlaybackLifetimeTasks()
+    }
+
+    private func pause() {
+        if stateStore.isStartingPlayback {
+            cancelActiveTransition()
+            stopPlaybackLifetimeTasks()
+            dispatchStatus(statusPresenter.presentInfo(message: "Paused"))
+            return
+        }
+
+        do {
+            let audioInfo = try engine.pause()
+            stopPlaybackLifetimeTasks()
+            dispatch(.playbackPaused(audioInfo))
+        } catch let error as PlaybackError {
+            showError(error)
+        } catch {
+            assertionFailure("Unexpected error from engine.pause(): \(error)")
+        }
+    }
+
     private func stop() {
-        _ = cancelPendingPlaybackStart()
+        cancelActiveTransition()
         let stoppedAudioInfo = engine.stop()
-        stopProgressTracking()
+        stopPlaybackLifetimeTasks()
         dispatch(.playbackStopped(preservedAudioInfo: stoppedAudioInfo))
     }
 
@@ -237,152 +337,58 @@ final class AudioPlayerSessionController {
         }
     }
 
-    @discardableResult
-    func cancelPendingPlaybackStart() -> Bool {
-        let cancelled = startupCoordinator.cancelStartup()
-        if cancelled {
-            stopProgressTracking()
-        }
-        return cancelled
+    // MARK: - Single Transition Slot
+
+    private func beginTransition(autoplays: Bool) -> UInt64 {
+        cancelActiveTransition()
+        transitionGeneration &+= 1
+        activeTransitionAutoplays = autoplays
+        return transitionGeneration
     }
 
-    private func loadPlaylistTrack(
-        playlistSession: PlaylistSession,
-        autoplayOnSuccess: Bool
+    private func cancelActiveTransition() {
+        activeTransitionAutoplays = false
+        guard activeTransitionTask != nil else { return }
+        transitionGeneration &+= 1
+        activeTransitionTask?.cancel()
+        activeTransitionTask = nil
+    }
+
+    private func isCurrentTransition(_ generation: UInt64) -> Bool {
+        generation == transitionGeneration && !Task.isCancelled
+    }
+
+    private func runTransition(
+        generation: UInt64,
+        operation: @escaping @MainActor () async throws -> Void
     ) {
-        loadCoordinator.loadPlaylistTrack(
-            playlistSession: playlistSession,
-            autoplayOnSuccess: autoplayOnSuccess,
-            loadTrack: { [engine] trackURL in
-                try await engine.loadFile(from: trackURL)
-            },
-            handleEvent: { [weak self] event in
-                await self?.handleLoadEvent(event)
+        activeTransitionTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.transitionGeneration == generation {
+                    self.activeTransitionTask = nil
+                    self.activeTransitionAutoplays = false
+                }
             }
-        )
-    }
 
-    private func handleLoadEvent(_ event: AudioPlayerLoadCoordinator.Event) async {
-        switch event {
-        case .scanningFolderStarted:
-            beginLoading(phase: .scanningFolder)
-        case .trackLoadingStarted(let playlistSession, let autoplayOnSuccess):
-            beginLoading(phase: .loadingTrack(playlistSession, autoplayOnSuccess: autoplayOnSuccess))
-        case .trackLoaded(let playlistSession, let audioInfo):
-            await finishLoadingTrack(playlistSession: playlistSession, audioInfo: audioInfo)
-        case .failed(let error):
-            dispatch(.loadFailed)
-            showError(error)
-        }
-    }
+            guard self.isCurrentTransition(generation) else { return }
 
-    private func beginLoading(phase: AudioPlayerLoadPhase) {
-        _ = cancelPendingPlaybackStart()
-        _ = engine.beginLoading()
-        stopProgressTracking()
-        dispatch(.loadStarted(preservedAudioInfo: engine.currentAudioInfo, phase: phase))
-    }
-
-    private func finishLoadingTrack(
-        playlistSession: PlaylistSession,
-        audioInfo: AudioInfo
-    ) async {
-        guard !Task.isCancelled else { return }
-        dispatch(.trackReady(playlistSession: playlistSession, audioInfo: audioInfo))
-        engine.setVolume(currentVolume())
-        await refreshHardwareInfo()
-
-        // A newer load can replace this one while awaiting the hardware
-        // refresh; the load coordinator cancels this run's task when that
-        // happens. Bail out so a stale load cannot publish ready status over
-        // the newer load's progress — or worse, start playback of a track the
-        // user has already moved past via an uncancelled startup task.
-        guard !Task.isCancelled else { return }
-
-        let autoplayOnSuccess = stateStore.sessionState.pendingTrackLoad?.autoplayOnSuccess == true
-        dispatch(.loadCompleted)
-        showReadyStatus(for: audioInfo)
-
-        if autoplayOnSuccess {
-            startPlayback()
-        }
-    }
-
-    private func startPlayback() {
-        // Shared between this startup's two closures so the stale-cleanup
-        // path knows which player this startup actually started. Captured
-        // inside `play` (not here) because a load can replace the player
-        // between scheduling the startup and `engine.play()` running;
-        // `play()`'s own identity guard makes the pre-play read authoritative.
-        let startedPlayer = StartedPlayerGeneration()
-        startupCoordinator.startPlayback(
-            play: { [engine] in
-                startedPlayer.value = engine.currentPlayerGeneration
-                return try await engine.play()
-            },
-            handleEvent: { [weak self] event in
-                await self?.handlePlaybackStartupEvent(event, startedPlayer: startedPlayer.value)
-            }
-        )
-    }
-
-    private func pause() {
-        let cancelledStartup = cancelPendingPlaybackStart()
-
-        do {
-            // Startup may already have started audio and be awaiting diagnostics.
-            _ = try engine.pause()
-            stopProgressTracking()
-            dispatchStatus(statusPresenter.presentInfo(message: "Paused"))
-        } catch let error as PlaybackError {
-            if cancelledStartup && error == .noFileLoaded {
-                dispatch(.playbackStartCancelled)
-            } else {
-                showError(error)
-            }
-        } catch {
-            // `engine.pause()` is contractually expected to throw only
-            // `PlaybackError`. Treat any other thrown value as a programming
-            // error rather than remapping it to a misleading "not playing"
-            // user-facing message.
-            assertionFailure("Unexpected error from engine.pause(): \(error)")
-        }
-    }
-
-    private func handlePlaybackStartupEvent(
-        _ event: PlaybackStartupCoordinator.Event,
-        startedPlayer: Int?
-    ) async {
-        switch event {
-        case .startupBegan:
-            dispatch(.playbackStarting)
-        case .startupCancelled:
-            dispatch(.playbackStartCancelled)
-        case .startupFinished(let audioInfo):
-            await finishSuccessfulPlaybackStart(audioInfo: audioInfo)
-        case .startupFailed(let error):
-            showError(error)
-        case .staleStartupFinished:
-            // `engine.play()` returned successfully but the user has already
-            // moved on (e.g. they hit stop or started a different track).
-            // Stop the player this startup started so audio does not keep
-            // playing behind the controller's back — but only if it is still
-            // the engine's current player. If a newer load replaced it, that
-            // load already stopped it, and an unconditional stop would kill
-            // the newer startup's playback instead.
-            if let startedPlayer {
-                engine.stop(ifCurrentPlayerIs: startedPlayer)
+            do {
+                try await operation()
+            } catch is CancellationError {
+                // Cancellation means a newer transition or explicit cancel
+                // already updated session state synchronously.
+            } catch let error as PlaybackError {
+                guard self.isCurrentTransition(generation) else { return }
+                self.showError(error)
+            } catch {
+                guard self.isCurrentTransition(generation) else { return }
+                self.showError(.loadFailed(error.localizedDescription))
             }
         }
     }
 
-    private func finishSuccessfulPlaybackStart(audioInfo: AudioInfo) async {
-        guard !Task.isCancelled else { return }
-        startPlaybackLifetimeTasks()
-        await refreshHardwareInfo()
-        guard !Task.isCancelled else { return }
-        showPlayingStatus()
-    }
+    // MARK: - Playback Lifetime Tasks
 
     /// Begin the long-lived tasks that should run only while playback is
     /// actively running. The matching `stopPlaybackLifetimeTasks()` must be
@@ -391,22 +397,18 @@ final class AudioPlayerSessionController {
     private func startPlaybackLifetimeTasks() {
         stopPlaybackLifetimeTasks()
 
-        // The hardware refresh task is owned by the playback lifetime because
-        // mismatches between the file and the output device are most useful to
-        // surface while audio is actually playing. It is intentionally separate
-        // from progress tracking so its lifetime is named in the call sites.
         hardwareRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                await self?.refreshHardwareInfo()
                 try? await Task.sleep(for: Constants.hardwareRefreshInterval)
+                guard !Task.isCancelled, let self else { return }
+                let deviceInfo = await self.fetchHardwareInfo()
+                guard !Task.isCancelled else { return }
+                self.dispatch(.hardwareInfoChanged(deviceInfo))
             }
         }
 
-        // Forward progress updates as they arrive so the slider stays responsive.
-        // Like the engine subscription, capture the stream by value and
-        // re-acquire `self` weakly per event: a strong capture here would keep
-        // the controller (and the playing engine) alive after the owning view
-        // is gone, so playback would outlive its window.
+        // Capture the stream by value and re-acquire `self` weakly per event so
+        // the task never retains the controller past its owner's lifetime.
         let progressStream = engine.trackProgress(
             using: progressTracker,
             updateInterval: Constants.progressUpdateInterval
@@ -420,14 +422,10 @@ final class AudioPlayerSessionController {
                     self.dispatch(.progressChanged(time))
 
                 case .finished:
-                    await self.handlePlaybackFinished()
+                    self.handlePlaybackFinished()
                 }
             }
         }
-    }
-
-    private func stopProgressTracking() {
-        stopPlaybackLifetimeTasks()
     }
 
     private func stopPlaybackLifetimeTasks() {
@@ -438,13 +436,14 @@ final class AudioPlayerSessionController {
         progressTracker.stopTracking()
     }
 
-    private func handlePlaybackFinished() async {
-        stopProgressTracking()
+    private func handlePlaybackFinished() {
+        stopPlaybackLifetimeTasks()
         if !loadAdjacentTrack(next: true, autoplay: true) {
-            let audioInfo = engine.markFinished()
-            dispatch(.playbackFinished(audioInfo))
+            dispatch(.playbackFinished(engine.currentAudioInfo))
         }
     }
+
+    // MARK: - Status Presentation
 
     private func showReadyStatus(for audioInfo: AudioInfo) {
         let sampleRatePresentation = stateStore.sampleRatePresentation(
@@ -466,7 +465,7 @@ final class AudioPlayerSessionController {
 
     private func showPlayingStatus() {
         let sampleRatePresentation = stateStore.sampleRatePresentation(
-            isAttemptingPlaybackStart: isStartingPlayback
+            isAttemptingPlaybackStart: false
         )
         dispatchStatus(
             statusPresenter.presentPlaying(
@@ -498,11 +497,4 @@ final class AudioPlayerSessionController {
     private func dispatch(_ action: AudioPlayerAction) {
         stateStore.dispatch(action)
     }
-}
-
-/// Mutable box shared between one startup's `play` and `handleEvent` closures
-/// (a plain captured `var` is rejected: `@MainActor` closures are Sendable).
-@MainActor
-private final class StartedPlayerGeneration {
-    var value: Int?
 }

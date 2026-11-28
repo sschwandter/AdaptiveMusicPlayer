@@ -15,17 +15,17 @@ struct AudioPlayerSessionControllerLifecycleTests {
         func runPlaybackAndReleaseController() async {
             let stateStore = AudioPlayerStateStore()
             let engine = AudioPlaybackEngine(
-                loadFileOperation: StubLoadFileOperation(sampleRate: 44_100),
                 playbackControlOperation: SucceedingPlaybackControlOperation(),
                 sampleRateManager: StubSampleRateManager()
             )
             let controller = AudioPlayerSessionController(
                 stateStore: stateStore,
                 engine: engine,
+                trackPreparer: TrackPreparationService(
+                    loadFileOperation: StubLoadFileOperation(sampleRate: 44_100)
+                ),
                 progressTracker: RecordingPlaybackProgressTracker(),
-                loadCoordinator: AudioPlayerLoadCoordinator(),
-                refreshHardwareInfo: {},
-                currentVolume: { 1 }
+                fetchHardwareInfo: { nil }
             )
             weakController = controller
 

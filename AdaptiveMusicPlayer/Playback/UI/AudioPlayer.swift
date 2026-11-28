@@ -2,10 +2,9 @@ import AdaptiveMusicPlayerCore
 import Foundation
 import Observation
 
-/// Observable playback view model used by SwiftUI
-/// Wraps the engine and maintains additional UI-facing status state
-/// @MainActor ensures all UI updates happen on main thread.
-/// Implicitly Sendable in Swift 6 due to @MainActor.
+/// Observable playback view model used by SwiftUI.
+/// Projects authoritative reducer-backed session state and forwards user intent
+/// as commands into `AudioPlayerSessionController`.
 @MainActor
 @Observable
 final class AudioPlayer {
@@ -21,17 +20,13 @@ final class AudioPlayer {
     }
 
     private var isAttemptingPlaybackStart: Bool {
-        stateStore.sessionState.activity == .startingPlayback
+        stateStore.isStartingPlayback
     }
 
     var contentViewState: ContentViewState {
         stateStore.contentViewState(
-            sampleRateBanner: sampleRateBannerPresentation
+            sampleRateBanner: sampleRatePresentation.banner
         )
-    }
-
-    var sampleRateBannerPresentation: SampleRateBannerPresentation {
-        sampleRatePresentation.banner
     }
 
     private var sampleRatePresentation: SampleRatePresentationOutput {
@@ -42,52 +37,47 @@ final class AudioPlayer {
 
     // MARK: - Dependencies
 
-    private let engine: AudioPlaybackEngine
-    private let progressTracker: PlaybackProgressTracking
-    private let folderScanner: AudioPlaylistFolderScanning
     private let finderItemRevealer: FinderItemRevealing
     private let hardwareMonitor: AudioPlayerHardwareMonitor
     @ObservationIgnored
-    private lazy var sessionController: AudioPlayerSessionController = {
-        let loadCoordinator = AudioPlayerLoadCoordinator(folderScanner: folderScanner)
-        return AudioPlayerSessionController(
-            stateStore: stateStore,
-            engine: engine,
-            progressTracker: progressTracker,
-            loadCoordinator: loadCoordinator,
-            refreshHardwareInfo: { [hardwareMonitor] in
-                await hardwareMonitor.refreshHardwareInfo()
-            },
-            currentVolume: { [weak self] in
-                self?.volume ?? 1
-            }
-        )
-    }()
+    private let sessionController: AudioPlayerSessionController
 
     // MARK: - Initialization
 
     init(
         engine: AudioPlaybackEngine = AudioPlaybackEngine(),
+        trackPreparer: TrackPreparing? = nil,
         progressTracker: PlaybackProgressTracking = PlaybackProgressTracker(),
         hardwareObserver: AudioHardwareObserving = CoreAudioHardwareObserver(),
         hardwareInfoProvider: AudioHardwareInfoProviding = CoreAudioHardwareInfoProvider(),
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
+        loadFileOperation: LoadFileOperationProtocol = LoadFileOperation(sessionManager: AudioSessionManager()),
         finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
     ) {
-        self.engine = engine
-        self.progressTracker = progressTracker
-        self.folderScanner = folderScanner
         self.finderItemRevealer = finderItemRevealer
-        self.hardwareMonitor = AudioPlayerHardwareMonitor(
+        let hardwareMonitor = AudioPlayerHardwareMonitor(
             stateStore: stateStore,
             hardwareObserver: hardwareObserver,
             hardwareInfoProvider: hardwareInfoProvider
         )
+        self.hardwareMonitor = hardwareMonitor
+
+        let resolvedPreparer = trackPreparer ?? TrackPreparationService(
+            folderScanner: folderScanner,
+            loadFileOperation: loadFileOperation
+        )
+
+        self.sessionController = AudioPlayerSessionController(
+            stateStore: stateStore,
+            engine: engine,
+            trackPreparer: resolvedPreparer,
+            progressTracker: progressTracker,
+            fetchHardwareInfo: { [hardwareMonitor] in
+                await hardwareMonitor.fetchHardwareInfo()
+            }
+        )
 
         hardwareMonitor.startObserving(initialRefresh: true)
-
-        // Access sessionController to trigger lazy initialization and engine subscription
-        _ = sessionController
     }
 
     // MARK: - Commands

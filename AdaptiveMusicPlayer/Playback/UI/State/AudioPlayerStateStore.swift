@@ -23,7 +23,9 @@ final class AudioPlayerStateStore {
     var hardwareDeviceName: String { sessionState.hardwareDeviceName }
     var supportedHardwareSampleRates: [Double] { sessionState.supportedHardwareSampleRates }
     var isLoading: Bool { sessionState.isLoading }
+    var isStartingPlayback: Bool { sessionState.isStartingPlayback }
     var isPlaying: Bool { sessionState.isPlaying }
+    var isFinished: Bool { sessionState.isFinished }
     var playlistSession: PlaylistSession? { sessionState.playlistSession }
     var currentTrackURL: URL? { sessionState.currentTrackURL }
     var currentAudioInfo: AudioInfo? { sessionState.currentAudioInfo }

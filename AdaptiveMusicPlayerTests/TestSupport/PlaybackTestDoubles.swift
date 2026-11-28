@@ -48,9 +48,7 @@ struct StubAudioHardwareInfoProvider: AudioHardwareInfoProviding {
 
 actor StubSampleRateManager: SampleRateManaging {
     func getCurrentSampleRate() async -> Double? { 44_100 }
-    func getCurrentOutputDeviceName() async -> String? { "Test Device" }
     func setSampleRate(_ rate: Double) async throws {}
-    func getSupportedSampleRates() async -> [Double] { [44_100] }
     func getCurrentDeviceInfo() async -> AudioDeviceInfo? {
         AudioDeviceInfo(name: "Test Device", currentSampleRate: 44_100, supportedSampleRates: [44_100])
     }
@@ -65,11 +63,9 @@ actor RecordingSampleRateManager: SampleRateManaging {
     }
 
     func getCurrentSampleRate() async -> Double? { currentSampleRate }
-    func getCurrentOutputDeviceName() async -> String? { "Test Device" }
     func setSampleRate(_ rate: Double) async throws {
         requestedSampleRates.append(rate)
     }
-    func getSupportedSampleRates() async -> [Double] { [44_100, 96_000] }
     func getCurrentDeviceInfo() async -> AudioDeviceInfo? {
         AudioDeviceInfo(name: "Test Device", currentSampleRate: currentSampleRate, supportedSampleRates: [44_100, 96_000])
     }
@@ -106,12 +102,12 @@ final class RecordingPlaybackProgressTracker: PlaybackProgressTracking {
         trackedPlayer = player
         self.updateInterval = updateInterval
         streamContinuation = continuation
-        
+
         // Keep the stream alive until cancelled
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        
+
         continuation.finish()
     }
 }
@@ -155,33 +151,65 @@ struct RoutingStubLoadFileOperation: LoadFileOperationProtocol, @unchecked Senda
 }
 
 struct SucceedingPlaybackControlOperation: PlaybackControlOperationProtocol {
-    func play(player: AVAudioPlayer, audioInfo: AudioInfo, isAtEnd: Bool) throws -> EnginePlaybackState {
+    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
         if isAtEnd {
             player.currentTime = 0
         }
-        return .playing(audioInfo)
     }
 
-    func pause(player: AVAudioPlayer, audioInfo: AudioInfo) throws -> EnginePlaybackState {
-        .paused(audioInfo)
-    }
+    func pause(player: AVAudioPlayer) {}
 
-    func stop(player: AVAudioPlayer, audioInfo: AudioInfo) -> EnginePlaybackState {
+    func stop(player: AVAudioPlayer) {
         player.currentTime = 0
-        return .ready(audioInfo)
+    }
+}
+
+final class RecordingPlaybackControlOperation: PlaybackControlOperationProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recordedPlayIsAtEnd: [Bool] = []
+    private var recordedPlayStartTimes: [TimeInterval] = []
+
+    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
+        if isAtEnd {
+            player.currentTime = 0
+        }
+        lock.lock()
+        recordedPlayIsAtEnd.append(isAtEnd)
+        recordedPlayStartTimes.append(player.currentTime)
+        lock.unlock()
+    }
+
+    func pause(player: AVAudioPlayer) {}
+
+    func stop(player: AVAudioPlayer) {
+        player.currentTime = 0
+    }
+
+    var playCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedPlayIsAtEnd.count
+    }
+
+    var lastPlayIsAtEnd: Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedPlayIsAtEnd.last
+    }
+
+    var lastPlayStartTime: TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordedPlayStartTimes.last
     }
 }
 
 struct FailingPlaybackControlOperation: PlaybackControlOperationProtocol {
-    func play(player: AVAudioPlayer, audioInfo: AudioInfo, isAtEnd: Bool) throws -> EnginePlaybackState {
+    func play(player: AVAudioPlayer, isAtEnd: Bool) throws {
         throw PlaybackError.playbackStartFailed
     }
-    func pause(player: AVAudioPlayer, audioInfo: AudioInfo) throws -> EnginePlaybackState {
-        throw PlaybackError.notPlaying
-    }
-    func stop(player: AVAudioPlayer, audioInfo: AudioInfo) -> EnginePlaybackState {
-        .ready(audioInfo)
-    }
+    func pause(player: AVAudioPlayer) {}
+    func stop(player: AVAudioPlayer) {}
 }
 
 struct DelayedSyncSampleRateOperation: SyncSampleRateOperationProtocol {

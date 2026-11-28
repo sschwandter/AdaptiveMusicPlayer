@@ -8,24 +8,30 @@ import Foundation
 struct AudioPlayerSessionReducerTests {
     private let reducer = AudioPlayerSessionReducer()
 
-    @Test("load started preserves current audio and sets semantic loading state")
-    func loadStartedPreservesAudioAndSetsLoadingState() throws {
+    @Test("load started preserves current audio and playlist, resets seek latch, and sets loading state")
+    func loadStartedPreservesAudioAndPlaylistAndSetsLoadingState() throws {
+        let existingURL = URL(fileURLWithPath: "/tmp/existing.wav")
+        let nextURL = URL(fileURLWithPath: "/tmp/next.wav")
+        let existingSession = try #require(PlaylistSession.singleTrack(existingURL))
+        let nextSession = try #require(PlaylistSession.singleTrack(nextURL))
         let audioInfo = AudioInfo(
-            fileName: "current.wav",
-            displayTitle: "Current",
+            fileName: "existing.wav",
+            displayTitle: "Existing",
             duration: 1,
             sampleRate: 48_000
         )
-        let playlistSession = try #require(
-            PlaylistSession.singleTrack(URL(fileURLWithPath: "/tmp/current.wav"))
+        let initialState = AudioPlayerSessionState(
+            playback: .playing(audioInfo),
+            playlist: PlaylistPresentationState(session: existingSession),
+            currentTime: 0.5,
+            isSeeking: true
         )
-        let initialState = AudioPlayerSessionState(playback: .playing(audioInfo))
 
         let nextState = reducer.reduce(
             state: initialState,
             action: .loadStarted(
                 preservedAudioInfo: nil,
-                phase: .loadingTrack(playlistSession)
+                phase: .loadingTrack(nextSession)
             )
         )
 
@@ -34,64 +40,55 @@ struct AudioPlayerSessionReducerTests {
             return
         }
 
-        #expect(reducedAudioInfo.fileName == "current.wav")
-        #expect(nextState.activity == LoadingPresentationState.loadingTrack)
+        #expect(reducedAudioInfo.fileName == "existing.wav")
+        #expect(nextState.playlistSession?.currentTrackURL == existingURL)
+        #expect(nextState.activity == .loadingTrack)
         #expect(nextState.status.message == "Loading file...")
         #expect(nextState.currentTime == 0)
+        #expect(nextState.isSeeking == false)
     }
 
-    @Test("playlist and track-ready actions update playlist, playback, title cache, and time")
-    func playlistAndTrackReadyActions() throws {
-        let trackURL = URL(fileURLWithPath: "/tmp/track.wav")
-        let playlistSession = try #require(PlaylistSession.singleTrack(trackURL))
+    @Test("trackCommitted atomically updates playlist, playback, hardware, title cache, and prunes stale titles")
+    func trackCommittedAtomicallyUpdatesSessionAndPrunesStaleTitles() throws {
+        let keptURL = URL(fileURLWithPath: "/tmp/kept.wav")
+        let staleURL = URL(fileURLWithPath: "/tmp/stale.wav")
+        let newSession = try #require(PlaylistSession.singleTrack(keptURL))
         let audioInfo = AudioInfo(
-            fileName: "track.wav",
-            displayTitle: "Track Title",
+            fileName: "kept.wav",
+            displayTitle: "Kept Title",
             duration: 3,
             sampleRate: 44_100
         )
-
-        let playlistState = reducer.reduce(
-            state: AudioPlayerSessionState(),
-            action: .loadStarted(preservedAudioInfo: nil, phase: .loadingTrack(playlistSession))
+        let deviceInfo = AudioDeviceInfo(
+            name: "Studio DAC",
+            currentSampleRate: 44_100,
+            supportedSampleRates: [44_100, 96_000]
         )
+
+        var initialState = AudioPlayerSessionState(currentTime: 2, isSeeking: true)
+        initialState.displayTitlesByTrackURL = [staleURL: "Stale"]
+
         let readyState = reducer.reduce(
-            state: playlistState,
-            action: .trackReady(playlistSession: playlistSession, audioInfo: audioInfo)
+            state: initialState,
+            action: .trackCommitted(
+                playlistSession: newSession,
+                url: keptURL,
+                audioInfo: audioInfo,
+                hardwareInfo: deviceInfo
+            )
         )
 
-        #expect(readyState.playlistSession?.currentTrackURL == trackURL)
+        #expect(readyState.playlistSession?.currentTrackURL == keptURL)
         #expect(readyState.currentTime == 0)
-        #expect(readyState.displayTitlesByTrackURL[trackURL] == "Track Title")
+        #expect(readyState.isSeeking == false)
+        #expect(readyState.displayTitlesByTrackURL[keptURL] == "Kept Title")
+        #expect(readyState.displayTitlesByTrackURL[staleURL] == nil)
+        #expect(readyState.hardwareDeviceName == "Studio DAC")
         guard case .ready(let reducedAudioInfo) = readyState.playback else {
             Issue.record("Expected ready playback state.")
             return
         }
-        #expect(reducedAudioInfo.displayTitle == "Track Title")
-    }
-
-    @Test("switching playlists prunes cached titles for tracks no longer present")
-    func playlistSwitchPrunesStaleTitleCache() throws {
-        let keptURL = URL(fileURLWithPath: "/tmp/kept.wav")
-        let staleURL = URL(fileURLWithPath: "/tmp/stale.wav")
-        let newSession = try #require(PlaylistSession.singleTrack(keptURL))
-
-        var initialState = AudioPlayerSessionState()
-        initialState.displayTitlesByTrackURL = [
-            keptURL: "Kept",
-            staleURL: "Stale"
-        ]
-
-        let nextState = reducer.reduce(
-            state: initialState,
-            action: .trackReady(
-                playlistSession: newSession,
-                audioInfo: AudioInfo(fileName: "kept.wav", displayTitle: "Kept", duration: 1, sampleRate: 44_100)
-            )
-        )
-
-        #expect(nextState.displayTitlesByTrackURL[keptURL] == "Kept")
-        #expect(nextState.displayTitlesByTrackURL[staleURL] == nil)
+        #expect(reducedAudioInfo.displayTitle == "Kept Title")
     }
 
     @Test("playback lifecycle actions set expected states")
@@ -102,14 +99,22 @@ struct AudioPlayerSessionReducerTests {
             duration: 10,
             sampleRate: 44_100
         )
+        let deviceInfo = AudioDeviceInfo(
+            name: "Test Device",
+            currentSampleRate: 44_100,
+            supportedSampleRates: [44_100]
+        )
 
         let startingState = reducer.reduce(
-            state: AudioPlayerSessionState(playback: .ready(audioInfo)),
+            state: AudioPlayerSessionState(
+                playback: .ready(audioInfo),
+                status: StatusPresentationState(kind: .error, message: "Old error")
+            ),
             action: .playbackStarting
         )
         let playingState = reducer.reduce(
             state: startingState,
-            action: .engineEventReceived(.stateChanged(.playing(audioInfo)))
+            action: .playbackStarted(audioInfo: audioInfo, hardwareInfo: deviceInfo)
         )
         let progressState = reducer.reduce(
             state: playingState,
@@ -117,7 +122,7 @@ struct AudioPlayerSessionReducerTests {
         )
         let pausedState = reducer.reduce(
             state: progressState,
-            action: .engineEventReceived(.stateChanged(.paused(audioInfo)))
+            action: .playbackPaused(audioInfo)
         )
         let stoppedState = reducer.reduce(
             state: pausedState,
@@ -129,21 +134,51 @@ struct AudioPlayerSessionReducerTests {
         )
 
         #expect(startingState.activity == .startingPlayback)
+        #expect(startingState.isStartingPlayback)
+        #expect(!startingState.hasError)
         #expect(playingState.isPlaying)
+        #expect(playingState.activity == .idle)
         #expect(progressState.currentTime == 4)
         #expect(!pausedState.isPlaying)
         #expect(pausedState.currentTime == 4)
+        #expect(pausedState.statusMessage == "Paused")
         #expect(stoppedState.currentTime == 0)
         #expect(stoppedState.statusMessage == "Stopped")
         #expect(finishedState.currentTime == 10)
-        guard case .finished = finishedState.playback else {
-            Issue.record("Expected finished playback state.")
-            return
-        }
+        #expect(finishedState.isFinished)
     }
 
-    @Test("failure and hardware actions update their own state slices")
-    func failureAndHardwareActions() {
+    @Test("seeking backward from finished transitions playback out of finished")
+    func seekFromFinishedTransitionsToReady() {
+        let audioInfo = AudioInfo(
+            fileName: "track.wav",
+            displayTitle: "Track",
+            duration: 10,
+            sampleRate: 44_100
+        )
+        let finishedState = AudioPlayerSessionState(
+            playback: .finished(audioInfo),
+            currentTime: 10,
+            isSeeking: true
+        )
+
+        let seekedState = reducer.reduce(
+            state: finishedState,
+            action: .seekFinished(4)
+        )
+
+        #expect(!seekedState.isFinished)
+        #expect(!seekedState.isSeeking)
+        #expect(seekedState.currentTime == 4)
+        guard case .ready(let info) = seekedState.playback else {
+            Issue.record("Expected ready state after seeking away from track end.")
+            return
+        }
+        #expect(info == audioInfo)
+    }
+
+    @Test("hardware and ignored-command actions update only their own slices")
+    func hardwareAndIgnoredCommandActions() {
         let deviceInfo = AudioDeviceInfo(
             name: "Test Device",
             currentSampleRate: 44_100,
@@ -156,7 +191,9 @@ struct AudioPlayerSessionReducerTests {
         )
         let failedState = reducer.reduce(
             state: hardwareState,
-            action: .engineEventReceived(.stateChanged(.error(.noFileLoaded)))
+            action: .statusPresented(
+                PlayerStatusPresenter().presentError(.noFileLoaded, hasCurrentAudio: false)
+            )
         )
         let ignoredState = reducer.reduce(
             state: failedState,

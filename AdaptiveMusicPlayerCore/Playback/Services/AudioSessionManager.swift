@@ -29,24 +29,6 @@ public struct LoadedAudioData: Sendable {
     }
 }
 
-/// A fully prepared playback session: Sendable metadata plus the AVAudioPlayer
-/// created on @MainActor. Never crosses an isolation boundary.
-public struct AudioSession {
-    public let player: AVAudioPlayer
-    public let audioData: LoadedAudioData
-
-    public var fileName: String { audioData.fileName }
-    public var displayTitle: String { audioData.displayTitle }
-    public var sampleRate: Double { audioData.sampleRate }
-    public var duration: Double { audioData.duration }
-
-    public init(player: AVAudioPlayer, audioData: LoadedAudioData) {
-        self.player = player
-        self.audioData = audioData
-    }
-
-}
-
 public protocol AudioTitleReading: Sendable {
     func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String
 }

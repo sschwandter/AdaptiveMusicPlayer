@@ -39,8 +39,9 @@ struct ContentView: View {
         }
         .frame(width: LayoutMetrics.width)
         .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty else { return false }
-            player.send(.loadDroppedItems(urls: urls))
+            let fileURLs = urls.filter(\.isFileURL)
+            guard !fileURLs.isEmpty else { return false }
+            player.send(.loadDroppedItems(urls: fileURLs))
             return true
         } isTargeted: { isDropTargeted = $0 }
         .overlay {

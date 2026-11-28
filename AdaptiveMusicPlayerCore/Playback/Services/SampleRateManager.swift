@@ -107,18 +107,10 @@ public protocol SampleRateManaging: Sendable {
     /// - Returns: The current sample rate in Hz, or nil if unavailable
     func getCurrentSampleRate() async -> Double?
 
-    /// Get the active output device name
-    /// - Returns: Human-readable device name, or nil if unavailable
-    func getCurrentOutputDeviceName() async -> String?
-
     /// Set the hardware sample rate
     /// - Parameter rate: The desired sample rate in Hz
     /// - Throws: Error if the rate is not supported or cannot be set
     func setSampleRate(_ rate: Double) async throws
-
-    /// Get all supported sample rates for the current device
-    /// - Returns: Array of supported sample rates in Hz
-    func getSupportedSampleRates() async -> [Double]
 
     /// Get current output device details in one query
     /// - Returns: Device information, or nil if unavailable
@@ -138,13 +130,6 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
         return try? device.nominalSampleRate
     }
 
-    public func getCurrentOutputDeviceName() async -> String? {
-        guard let device = try? getDefaultAudioDevice() else {
-            return nil
-        }
-        return try? device.name
-    }
-
     public func setSampleRate(_ rate: Double) async throws {
         let device = try getDefaultAudioDevice()
 
@@ -162,14 +147,6 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
 
         try device.setNominalSampleRate(rate)
         try await waitForSampleRateToSettle(rate, on: device)
-    }
-
-    public func getSupportedSampleRates() async -> [Double] {
-        guard let device = try? getDefaultAudioDevice() else {
-            return []
-        }
-        let ranges = (try? device.availableNominalSampleRates) ?? []
-        return SampleRateSupport.normalizedRates(from: ranges)
     }
 
     public func getCurrentDeviceInfo() async -> AudioDeviceInfo? {

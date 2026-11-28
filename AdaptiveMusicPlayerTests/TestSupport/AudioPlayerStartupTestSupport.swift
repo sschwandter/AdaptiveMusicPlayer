@@ -43,12 +43,12 @@ struct StartupTestContext {
 
         player = AudioPlayer(
             engine: AudioPlaybackEngine(
-                loadFileOperation: RoutingStubLoadFileOperation(dataByURL: dataByURL),
                 syncSampleRateOperation: DelayedSyncSampleRateOperation(delay: syncDelay),
                 sampleRateManager: StubSampleRateManager()
             ),
             hardwareObserver: StubAudioHardwareObserver(),
-            hardwareInfoProvider: StubAudioHardwareInfoProvider()
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            loadFileOperation: RoutingStubLoadFileOperation(dataByURL: dataByURL)
         )
     }
 
