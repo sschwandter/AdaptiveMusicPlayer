@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.9.3](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.2...AdaptiveMusicPlayer-v0.9.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* cancel suspended transitions when the playback owner is released ([6fd3193](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/6fd31937d883f310d70c4bc54bc31348c0edad0d))
+* cancel suspended transitions when the playback owner is released ([426af54](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/426af5499ec5dc21fcb583a073c416850bf9c7de))
+* clear transition activity when a dependency cancels independently ([b92a541](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/b92a5412d1c574465a7b4c5de6bfcebc4098dac1))
+* clear transition activity when a dependency cancels independently ([fb297a6](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/fb297a697da3eadc0e49d5cee450d36fd9b0d257))
+* enable Stop during scans and file loads ([3deb14b](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/3deb14bcae378cb5618c86f56ed458af5a1bd79d))
+* enable Stop during scans and file loads ([0bfc16e](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/0bfc16e31bfe1b32ab72c59bd8a314b632e49221))
+* isolate terminal playback callbacks by stream registration ([47ed57c](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/47ed57c5a332d3438f5b7dabc1faf9e33e7a7ad9))
+* isolate terminal playback callbacks by stream registration ([489b5ef](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/489b5ef704939303b067b91a50b6b06a4a641b43))
+* read the live playhead when delivering progress and transport commands ([6bb403b](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/6bb403bb771bc7a28daf42b36a3543a7646051b7))
+* read the live playhead when delivering progress and transport commands ([358d3fc](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/358d3fc25958477768df78aafd129a84595d64da))
+* recompute playlist height for the current screen and track count ([a58064b](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a58064b6512db098cc02a55e6ff4d1697126c09c))
+* recompute playlist height for the current screen and track count ([a093520](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a093520fbb217c02d89b1f3b40950d11986582b1))
+* show the cancellation action during playback startup ([5a41899](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/5a418996ef280b4588d0c11dffccd56adb386dff))
+* show the cancellation action during playback startup ([b945e5c](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/b945e5c22f50a4cf6a5f68e733bbd4b4410b039a))
+* synchronize the playhead before the first replay tick ([a5cb09a](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a5cb09a7df58c2d573815f8fb89d9b138b147efe))
+* synchronize the playhead before the first replay tick ([fa90d39](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/fa90d3981a91f884da4ea29c451b9d07c378f26c))
+
 ## [0.9.2](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.1...AdaptiveMusicPlayer-v0.9.2) (2026-12-12)
 
 
