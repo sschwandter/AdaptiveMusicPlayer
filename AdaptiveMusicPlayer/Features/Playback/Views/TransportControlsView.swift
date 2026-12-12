@@ -32,10 +32,11 @@ struct TransportControlsView: View {
                     .disabled(!transport.canSkip)
 
                     Button(action: { onCommand(.togglePlayPause) }) {
-                        Image(systemName: transport.playPauseSymbolName)
+                        Image(systemName: transport.toggleAction.symbolName)
                             .frame(width: 20, height: 20)
                     }
                     .buttonStyle(.glassProminent)
+                    .accessibilityLabel(transport.toggleAction.title)
                     .help(transport.playPauseHelp)
                     .disabled(!transport.canPlayPause)
 

@@ -64,7 +64,8 @@ UI-free, AppKit-free playback framework (nonisolated by default; specific types 
 
 - `AdaptiveMusicPlayerApp` owns `AudioPlayer` at the app level and prevents termination when the window closes (`AppDelegate`). Reopening the window rebinds to live state (and `PlayerHeaderCardView` seeds its scrub slider in `.onAppear`).
 - `Open Audio File...` (`⌘O`) and `Open Folder...` (`⇧⌘O`) require an open window and route through `@FocusedValue(\.windowFilePickerActions)`.
-- `Show in Finder` (`⇧⌘R`) and the `Playback` menu bind directly to `AudioPlayer` and read `player.commandCapabilities`. Because `commandCapabilities` is a separate `Equatable` stored property on `@Observable` `PlaybackStateStore` that is only reassigned when availability changes, playback shortcuts work with the window closed and 10 Hz progress ticks do not trigger menu rebuilds.
+- `Show in Finder` (`⇧⌘R`) and the `Playback` menu bind directly to the app-scoped `AudioPlayer`. Menus and transport controls share `PlaybackCommandCapabilities`, which changes only when availability or the toggle action changes. Progress ticks do not rebuild the menus.
+- Space and the main transport button both use the same toggle action. During startup they cancel the pending start. Stop (`⌘.`) also cancels a scan or file load.
 
 ## Async Transitions & Commit Model
 

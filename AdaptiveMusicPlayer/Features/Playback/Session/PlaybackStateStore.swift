@@ -2,11 +2,16 @@ import AdaptiveMusicPlayerCore
 import Foundation
 import Observation
 
+enum PlaybackToggleAction {
+    case play, pause, cancelStart
+}
+
 /// Shared policy for playback menus, keyboard shortcuts and window controls.
 /// Stored separately from `PlaybackSessionState` so 10 Hz progress updates
 /// do not invalidate SwiftUI `Commands` / AppKit menu tracking.
 struct PlaybackCommandCapabilities: Equatable {
     let canTogglePlayPause: Bool
+    let toggleAction: PlaybackToggleAction
     let canStopPlayback: Bool
     let canSeek: Bool
     let canAdjustVolume: Bool
@@ -19,6 +24,7 @@ struct PlaybackCommandCapabilities: Equatable {
         let hasLoadedFile = sessionState.hasLoadedAudio
 
         self.canTogglePlayPause = hasLoadedFile && !isLoading
+        self.toggleAction = sessionState.isStartingPlayback ? .cancelStart : (sessionState.isPlaying ? .pause : .play)
         self.canStopPlayback = hasLoadedFile || isLoading
         self.canSeek = hasLoadedFile && !isLoading
         self.canAdjustVolume = !isLoading

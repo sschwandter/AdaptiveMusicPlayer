@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// File pickers require the player window and therefore use `@FocusedValue`.
 /// Playback commands read `player.commandCapabilities` (which updates only when
-/// command availability changes, never on 10 Hz progress ticks) so controls stay
+/// availability or the toggle action changes, never on 10 Hz progress ticks) so controls stay
 /// active even when the window is closed while audio keeps playing.
 struct PlaybackCommands: Commands {
     let player: AudioPlayer
@@ -37,7 +37,7 @@ struct PlaybackCommands: Commands {
         }
 
         CommandMenu("Playback") {
-            Button("Play/Pause") {
+            Button(capabilities.toggleAction.title) {
                 guard player.commandCapabilities.canTogglePlayPause else { return }
                 player.send(.togglePlayPause)
             }

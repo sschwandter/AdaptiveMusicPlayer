@@ -322,10 +322,15 @@ struct AudioPlayerTests {
         let context = try StartupTestContext(syncDelay: .milliseconds(100))
         await context.loadFirstFile()
 
+        let priorStarts = context.players.playCount
         context.player.send(.togglePlayPause)
+        #expect(context.player.commandCapabilities.toggleAction == .cancelStart)
+        #expect(context.player.contentViewState.transport.toggleAction == .cancelStart)
         context.player.send(.togglePlayPause)
         try await context.settleStartup(after: .milliseconds(250))
 
+        #expect(context.players.playCount == priorStarts)
+        #expect(context.player.commandCapabilities.toggleAction == .play)
         #expect(context.player.contentViewState.isPlaying == false)
         #expect(context.player.contentViewState.hasLoadedFile == true)
     }

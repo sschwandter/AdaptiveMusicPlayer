@@ -15,6 +15,7 @@ struct ContentViewStatePresenterTests {
             let menu = store.commandCapabilities
             let window = store.contentViewState(sampleRateBanner: idleBanner)
             #expect(window.transport.canPlayPause == menu.canTogglePlayPause)
+            #expect(window.transport.toggleAction == menu.toggleAction)
             #expect(window.transport.canStop == menu.canStopPlayback)
             #expect(window.transport.canSkip == menu.canSeek)
             #expect(window.sliderIsEnabled == menu.canSeek)
@@ -167,8 +168,27 @@ struct ContentViewStatePresenterTests {
         )
 
         #expect(output.isPlaying == true)
-        #expect(output.transport.playPauseSymbolName == "pause.fill")
+        #expect(output.transport.toggleAction.symbolName == "pause.fill")
         #expect(output.transport.playPauseHelp == "Pause (Space)")
+    }
+
+    @Test("The toggle action describes what Space and the button will do")
+    func togglePresentation() {
+        let info = AudioInfo(fileName: "test.wav", displayTitle: "Test", duration: 1, sampleRate: 44_100)
+        func check(_ playback: PlaybackPresentationState, _ activity: LoadingPresentationState,
+                   _ symbol: String, _ label: String) {
+            let state = PlaybackSessionState(playback: playback, activity: activity)
+            let controls = presenter.present(input: .init(sessionState: state, sampleRateBanner: idleBanner)).transport
+            #expect(controls.canPlayPause)
+            #expect(controls.toggleAction.symbolName == symbol)
+            #expect(controls.toggleAction.title == label)
+            #expect(controls.playPauseHelp == "\(label) (Space)")
+        }
+        check(.ready(info), .idle, "play.fill", "Play")
+        check(.ready(info), .startingPlayback, "xmark", "Cancel Playback Start")
+        check(.playing(info), .idle, "pause.fill", "Pause")
+        check(.paused(info), .idle, "play.fill", "Play")
+        check(.paused(info), .startingPlayback, "xmark", "Cancel Playback Start")
     }
 
     private var idleBanner: SampleRateBannerPresentation {

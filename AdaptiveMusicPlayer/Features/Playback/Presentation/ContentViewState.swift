@@ -28,6 +28,24 @@ struct PlaylistTrackRow: Identifiable, Equatable {
     var subtitle: String { url.deletingLastPathComponent().lastPathComponent }
 }
 
+extension PlaybackToggleAction {
+    var title: String {
+        switch self {
+        case .play: "Play"
+        case .pause: "Pause"
+        case .cancelStart: "Cancel Playback Start"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .play: "play.fill"
+        case .pause: "pause.fill"
+        case .cancelStart: "xmark"
+        }
+    }
+}
+
 struct TransportControlsPresentation {
     let canPlayPreviousTrack: Bool
     let canPlayPause: Bool
@@ -35,8 +53,8 @@ struct TransportControlsPresentation {
     let canPlayNextTrack: Bool
     let canStop: Bool
     let canAdjustVolume: Bool
-    let playPauseSymbolName: String
-    let playPauseHelp: String
+    let toggleAction: PlaybackToggleAction
+    var playPauseHelp: String { "\(toggleAction.title) (Space)" }
 }
 
 struct PlaylistBrowserPresentation {
