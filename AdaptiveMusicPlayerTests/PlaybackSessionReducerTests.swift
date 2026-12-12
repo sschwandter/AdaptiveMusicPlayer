@@ -156,7 +156,7 @@ struct PlaybackSessionReducerTests {
         )
         let cancelledStartState = reducer.reduce(
             state: startingState,
-            action: .playbackStartCancelled
+            action: .transitionCancelled
         )
         let playingState = reducer.reduce(
             state: startingState,

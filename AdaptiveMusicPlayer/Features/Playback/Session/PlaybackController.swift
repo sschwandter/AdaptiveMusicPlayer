@@ -288,7 +288,7 @@ final class PlaybackController {
             // fetching hardware info), so cancel startup instead of calling `engine.pause()`.
             cancelActiveTransition()
             playbackLifetime.stop()
-            dispatch(.playbackStartCancelled)
+            dispatch(.transitionCancelled)
             return
         }
 
@@ -390,8 +390,10 @@ final class PlaybackController {
             do {
                 try await operation()
             } catch is CancellationError {
-                // Cancellation means a newer transition or explicit cancel
-                // already updated session state synchronously.
+                // Stop and replacement invalidate the generation first. A
+                // dependency can also cancel while this slot is still current.
+                guard let self, self.transitionGeneration == generation else { return }
+                self.dispatch(.transitionCancelled)
             } catch let error as PlaybackError {
                 guard let self, self.isCurrentTransition(generation) else { return }
                 self.dispatch(.failed(error))

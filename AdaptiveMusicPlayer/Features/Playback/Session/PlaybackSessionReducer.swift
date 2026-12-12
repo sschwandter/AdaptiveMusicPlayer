@@ -17,7 +17,7 @@ enum PlaybackAction {
     )
     case trackDisplayTitleLoaded(url: URL, title: String)
     case playbackStarting
-    case playbackStartCancelled
+    case transitionCancelled
     case playbackStarted(audioInfo: AudioInfo, hardwareInfo: AudioDeviceInfo?, position: Double)
     case playbackPaused(AudioInfo, position: Double)
     case playbackStopped(preservedAudioInfo: AudioInfo?)
@@ -81,7 +81,7 @@ struct PlaybackSessionReducer {
             // Clear stale errors when playback is started or retried.
             nextState.lastError = nil
 
-        case .playbackStartCancelled:
+        case .transitionCancelled:
             nextState.activity = .idle
 
         case .playbackStarted(let audioInfo, let hardwareInfo, let position):

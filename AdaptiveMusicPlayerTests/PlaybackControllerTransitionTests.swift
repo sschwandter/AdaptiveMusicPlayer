@@ -254,8 +254,67 @@ struct PlaybackControllerTransitionTests {
         #expect(stateStore.hasError == false)
     }
 
-    @Test("A stale load throwing a read error cannot clobber an active replacement load")
-    func staleLoadErrorDoesNotClobberActiveReplacementLoad() async throws {
+    @Test("An independent loader cancellation restores idle activity and keeps any committed track",
+          arguments: [false, true])
+    func independentLoadCancellation(replacing: Bool) async throws {
+        let old = URL(fileURLWithPath: "/tmp/old.wav")
+        let incoming = URL(fileURLWithPath: "/tmp/incoming.wav")
+        let loader = GatedErrorThenSuccessTrackLoader(brokenURL: incoming, goodURL: old)
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: loader),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        if replacing {
+            controller.send(.loadFile(url: old, importerDismissalDelay: .zero))
+            try await waitUntil { loader.didStartGoodLoad }
+            loader.finishGoodLoadNow()
+            await controller.waitForCurrentActivity()
+        }
+        controller.send(.loadFile(url: incoming, importerDismissalDelay: .zero))
+        try await waitUntil { loader.didStartBrokenLoad }
+        loader.failBrokenLoadNow(error: CancellationError())
+        await controller.waitForCurrentActivity()
+
+        #expect(store.sessionState.activity == .idle)
+        #expect(store.currentTrackURL == (replacing ? old : nil))
+        #expect(store.commandCapabilities.canTogglePlayPause == replacing)
+        #expect(!store.isPlaying)
+        #expect(!store.hasError)
+        #expect(players.playCount == (replacing ? 1 : 0))
+    }
+
+    @Test("Independent rate synchronization cancellation keeps the new track available for retry")
+    func independentStartupCancellation() async {
+        let url = URL(fileURLWithPath: "/tmp/startup.wav")
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let manager = StubSampleRateManager(currentSampleRate: 48_000, setRateError: CancellationError())
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: manager, makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100)),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFile(url: url, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        #expect(store.sessionState.activity == .idle)
+        #expect(store.currentTrackURL == url)
+        #expect(store.commandCapabilities.canTogglePlayPause)
+        #expect(store.commandCapabilities.toggleAction == .play)
+        #expect(!store.isPlaying)
+        #expect(!store.hasError)
+        #expect(players.playCount == 0)
+    }
+
+    @Test("A stale read error or cancellation cannot clear an active replacement load",
+          arguments: [false, true])
+    func staleLoadErrorDoesNotClobberActiveReplacementLoad(cancelled: Bool) async throws {
         let brokenURL = URL(fileURLWithPath: "/tmp/broken-slow.wav")
         let goodURL = URL(fileURLWithPath: "/tmp/good-slow.wav")
 
@@ -283,8 +342,11 @@ struct PlaybackControllerTransitionTests {
         controller.send(.loadFile(url: goodURL, importerDismissalDelay: .zero))
         try await waitUntil { trackLoader.didStartGoodLoad }
 
-        // Make the stale broken load throw a non-cancellation error while the good load is active.
-        trackLoader.failBrokenLoadNow()
+        if cancelled {
+            trackLoader.failBrokenLoadNow(error: CancellationError())
+        } else {
+            trackLoader.failBrokenLoadNow()
+        }
         try await Task.sleep(for: .milliseconds(30))
 
         #expect(stateStore.hasError == false)
@@ -1043,12 +1105,12 @@ private final class GatedErrorThenSuccessTrackLoader: AudioTrackLoading, @unchec
         }
     }
 
-    func failBrokenLoadNow() {
+    func failBrokenLoadNow(error: any Error = PlaybackError.loadFailed("Corrupt file")) {
         lock.lock()
         let continuation = brokenContinuation
         brokenContinuation = nil
         lock.unlock()
-        continuation?.resume(throwing: PlaybackError.loadFailed("Corrupt file"))
+        continuation?.resume(throwing: error)
     }
 
     func finishGoodLoadNow() {
