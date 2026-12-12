@@ -9,6 +9,8 @@ public protocol PlaybackProgressTracking {
     func stopTracking()
 
     /// Track progress as an AsyncStream for modern Swift concurrency.
+    /// Install delegate callbacks before the first suspension so immediate
+    /// playback events can be buffered before the consumer starts.
     /// - Parameters:
     ///   - player: The AVAudioPlayer to track
     ///   - updateInterval: How often to check progress (in seconds)
@@ -26,8 +28,7 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
     // MARK: - Properties
 
-    private var onPlaybackFinished: (() -> Void)?
-    private var onPlaybackFailed: ((String?) -> Void)?
+    private var activeStream: AsyncStream<ProgressEvent>.Continuation?
     private weak var trackedPlayer: AVAudioPlayer?
 
     /// Bumped by every `stopTracking()` call. A `trackProgressStream`
@@ -41,10 +42,12 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
     public func stopTracking() {
         generation += 1
-        onPlaybackFinished = nil
-        onPlaybackFailed = nil
         trackedPlayer?.delegate = nil
         trackedPlayer = nil
+        // Also cancel the producer via onTermination if play() was rejected
+        // before any consumer started iterating the stream.
+        activeStream?.finish()
+        activeStream = nil
     }
 
     public func trackProgressStream(
@@ -62,6 +65,7 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
         // Capture weakly so the polling loop exits if the player is replaced and deallocated.
         weak let weakPlayer = player
+        activeStream = continuation
         trackedPlayer = player
         player.delegate = self
 
@@ -69,25 +73,8 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
             .autoconnect()
             .values
 
-        // Prevent duplicate terminal events if delegate callbacks and timer shutdown race.
-        var hasTerminated = false
-
-        onPlaybackFinished = {
-            guard !hasTerminated else { return }
-            hasTerminated = true
-            continuation.yield(.finished)
-            continuation.finish()
-        }
-
-        onPlaybackFailed = { reason in
-            guard !hasTerminated else { return }
-            hasTerminated = true
-            continuation.yield(.failed(reason))
-            continuation.finish()
-        }
-
         for await _ in timerSequence {
-            guard !Task.isCancelled, !hasTerminated else { break }
+            guard !Task.isCancelled, generation == myGeneration else { break }
 
             guard let currentPlayer = weakPlayer else {
                 break
@@ -95,10 +82,6 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
             let currentTime = currentPlayer.currentTime
             continuation.yield(.progress(currentTime))
-        }
-
-        if !hasTerminated {
-            continuation.finish()
         }
 
         // A newer session may have already taken over the tracker's shared
@@ -118,11 +101,8 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         // against the still-live `trackedPlayer` so a recycled address cannot match.
         Task { @MainActor in
             guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == finishedPlayerID else { return }
-            if flag {
-                onPlaybackFinished?()
-            } else {
-                onPlaybackFailed?(nil)
-            }
+            activeStream?.yield(flag ? .finished : .failed(nil))
+            stopTracking()
         }
     }
 
@@ -132,7 +112,8 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
         Task { @MainActor in
             guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == failedPlayerID else { return }
-            onPlaybackFailed?(message)
+            activeStream?.yield(.failed(message))
+            stopTracking()
         }
     }
 }

@@ -1,4 +1,5 @@
 import Testing
+import AVFoundation
 import Foundation
 import Observation
 import os
@@ -365,6 +366,78 @@ struct PlaybackControllerTransitionTests {
         #expect(store.currentTrackURL == (replace ? replacement : first))
         #expect(store.isPlaying == replace)
         #expect(players.playCount == (replace ? 2 : 1))
+    }
+
+    @Test("The delegate receives completion or decode failure inside play()",
+          arguments: [true, false])
+    func terminalEventDuringPlay(success: Bool) async throws {
+        let store = PlaybackStateStore()
+        let player = try StubAudioPlayer()
+        player.onPlay = { playing in
+            if success {
+                playing.delegate?.audioPlayerDidFinishPlaying?(playing, successfully: true)
+            } else {
+                let error = NSError(domain: "Decode", code: 1,
+                                    userInfo: [NSLocalizedDescriptionKey: "Bad frame"])
+                playing.delegate?.audioPlayerDecodeErrorDidOccur?(playing, error: error)
+            }
+        }
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: { _, _ in player }),
+            trackPreparer: TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100)),
+            progressTracker: PlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFile(url: URL(fileURLWithPath: "/tmp/short.wav"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        try #require(player.hadDelegateAtPlay)
+        try await waitUntil { !store.isPlaying }
+        #expect(store.isFinished == success)
+        #expect(store.lastError == (success ? nil : .playbackInterrupted("Bad frame")))
+        #expect(player.playCallCount == 1)
+        #expect(player.delegate == nil)
+    }
+
+    @Test("Failed start, retry, pause, resume and replacement balance delegate ownership")
+    func delegateLifetimeAcrossStarts() async throws {
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory(playResult: false)
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100)),
+            progressTracker: PlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFile(url: URL(fileURLWithPath: "/tmp/first.wav"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        let first = try #require(players.latestPlayer)
+        #expect(first.hadDelegateAtPlay)
+        #expect(first.delegate == nil)
+        #expect(store.lastError == .playbackStartFailed)
+
+        first.playResult = true
+        controller.send(.togglePlayPause)
+        await controller.waitForCurrentActivity()
+        #expect(first.hadDelegateAtPlay)
+        controller.send(.togglePlayPause)
+        #expect(first.delegate == nil)
+        controller.send(.togglePlayPause)
+        await controller.waitForCurrentActivity()
+        #expect(first.hadDelegateAtPlay)
+        #expect(first.playCallCount == 3)
+
+        players.playResult = true
+        controller.send(.loadFile(url: URL(fileURLWithPath: "/tmp/second.wav"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        let second = try #require(players.latestPlayer)
+        #expect(first !== second)
+        #expect(first.delegate == nil)
+        #expect(second.hadDelegateAtPlay)
+        #expect(second.delegate != nil)
+        controller.send(.stop)
+        #expect(second.delegate == nil)
     }
 
     @Test("Natural finish in a multi-track playlist automatically loads and plays the next track")

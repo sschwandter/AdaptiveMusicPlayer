@@ -216,7 +216,9 @@ public final class AudioPlaybackEngine {
         updateInterval: TimeInterval
     ) -> AsyncStream<ProgressEvent> {
         AsyncStream { continuation in
-            let task = Task { @MainActor in
+            // Run registration on this actor through its first suspension.
+            // A regular Task would leave play() without a delegate.
+            let task = Task.immediate { @MainActor in
                 await tracker.trackProgressStream(
                     player: self.player,
                     updateInterval: updateInterval,
