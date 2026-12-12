@@ -195,11 +195,30 @@ final class PlaybackController {
                 self?.dispatch(.loadPhaseUpdated(.loadingTrack))
             }
 
-            let data = try await trackPreparer.loadAudioData(from: playlist.currentTrackURL)
-            try Task.checkCancellation()
-            let hardware = await fetchHardwareInfo()
-            guard self?.isCurrentTransition(generation) == true,
-                  let info = try self?.commitLoad(playlist, audioData: data, hardwareInfo: hardware) else { return }
+            // Only a new collection can fall back to another entry. Keep the
+            // original ordering and folder grants until a candidate commits.
+            var candidate = playlist
+            let info: AudioInfo
+            while true {
+                try Task.checkCancellation()
+                do {
+                    let data = try await trackPreparer.loadAudioData(from: candidate.currentTrackURL)
+                    try Task.checkCancellation()
+                    let hardware = await fetchHardwareInfo()
+                    guard let self, self.isCurrentTransition(generation) else { return }
+                    info = try self.commitLoad(candidate, audioData: data, hardwareInfo: hardware)
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    try Task.checkCancellation()
+                    guard source.requiresFolderScan, playlist.trackCount > 1 else { throw error }
+                    guard let next = candidate.movingToNextTrack() else {
+                        throw PlaybackError.loadFailed("None of the \(playlist.trackCount) tracks could be opened.")
+                    }
+                    candidate = next
+                }
+            }
 
             if autoplayOnSuccess {
                 self?.dispatch(.playbackStarting)

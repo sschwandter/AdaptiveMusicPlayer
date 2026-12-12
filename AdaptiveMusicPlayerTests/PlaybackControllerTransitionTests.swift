@@ -9,6 +9,41 @@ import os
 @Suite("PlaybackController Transition & Ownership Tests", .serialized)
 @MainActor
 struct PlaybackControllerTransitionTests {
+    @Test("Stop during import fallback prevents another install or autoplay")
+    func stopDuringFallback() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let tracks = (1...3).map { folder.appending(path: "\($0).wav") }
+        let gate = HardwareFetchGate()
+        let store = PlaybackStateStore()
+        var installs = 0
+        let engine = AudioPlaybackEngine(sampleRateManager: StubSampleRateManager()) { _, _ in
+            installs += 1
+            gate.armNextCall()
+            throw PlaybackError.loadFailed("Invalid player data")
+        }
+        let controller = PlaybackController(
+            stateStore: store, engine: engine,
+            trackPreparer: TrackPreparationService(
+                folderScanner: DelayedFolderScanner(delay: 0, tracks: tracks),
+                trackLoader: StubTrackLoader(sampleRate: 44_100)
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { await gate.fetch() }
+        )
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        try await waitUntil { gate.blockedCallCount == 1 }
+        let completion = Task.immediate { @MainActor in await controller.waitForCurrentActivity() }
+        controller.send(.stop)
+        gate.release()
+        await completion.value
+        #expect(installs == 1)
+        #expect(!engine.hasActivePlayer)
+        #expect(!store.isPlaying)
+        #expect(!store.hasError)
+        #expect(store.sessionState.activity == .idle)
+    }
+
     @Test("Stop cancels the first scan or a replacement and rejects late results",
           arguments: [false, true], [false, true])
     func stopWhileLoading(replacing: Bool, scanning: Bool) async throws {
