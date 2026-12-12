@@ -90,7 +90,7 @@ final class PlaybackController {
         case .loadDroppedItems(let urls):
             loadDroppedItems(urls: urls)
         case .reportFileSelectionError(let message):
-            dispatch(.failed(.loadFailed(message)))
+            dispatch(.fileSelectionFailed(message))
         case .togglePlayPause:
             togglePlayPause()
         case .stop:
