@@ -49,6 +49,51 @@ struct PlaybackProgressTrackerTests {
         }
     }
 
+    @Test("Retired callbacks cannot finish a new stream on the same player",
+          arguments: [true, false])
+    func samePlayerRestart(finish: Bool) async throws {
+        let player = try StubAudioPlayer()
+        let tracker = PlaybackProgressTracker()
+        func register() -> (AsyncStream<ProgressEvent>, Task<Void, Never>) {
+            let (stream, continuation) = AsyncStream<ProgressEvent>.makeStream()
+            let producer = Task.immediate { @MainActor in
+                await tracker.trackProgressStream(player: player, updateInterval: 1, continuation: continuation)
+            }
+            return (stream, producer)
+        }
+        let (_, firstTask) = register()
+        defer { firstTask.cancel() }
+        let retired = try #require(player.delegate)
+        func sendOldEvent() {
+            if finish {
+                retired.audioPlayerDidFinishPlaying?(player, successfully: true)
+            } else {
+                retired.audioPlayerDecodeErrorDidOccur?(player, error: nil)
+            }
+        }
+
+        sendOldEvent()
+        tracker.stopTracking()
+        let (stream, nextTask) = register()
+        defer { nextTask.cancel() }
+        let current = try #require(player.delegate)
+        let collector = ProgressEventCollector()
+        let consumer = collector.consume(stream)
+        defer { consumer.cancel() }
+        // Also simulate an old delegate invoked only after replacement.
+        sendOldEvent()
+        await Task { @MainActor in }.value
+        #expect(player.delegate === current)
+        current.audioPlayerDecodeErrorDidOccur?(player, error: NSError(
+            domain: "Test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Current failure"]
+        ))
+        try await waitUntil { collector.didFail || collector.didFinish }
+        #expect(collector.didFail)
+        #expect(!collector.didFinish)
+        #expect(collector.failureReason == "Current failure")
+        #expect(player.delegate == nil)
+    }
+
     @Test("Ignoring finish and decode-error callbacks from a previously tracked player")
     func ignoresStaleFinishCallbacks() async throws {
         let tracker = PlaybackProgressTracker()

@@ -30,6 +30,7 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
     private var activeStream: AsyncStream<ProgressEvent>.Continuation?
     private weak var trackedPlayer: AVAudioPlayer?
+    private var registration: StreamDelegate?
 
     /// Bumped by every `stopTracking()` call. A `trackProgressStream`
     /// invocation whose cancellation is only noticed after a newer session
@@ -42,7 +43,10 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
 
     public func stopTracking() {
         generation += 1
-        trackedPlayer?.delegate = nil
+        if trackedPlayer?.delegate === registration {
+            trackedPlayer?.delegate = nil
+        }
+        registration = nil
         trackedPlayer = nil
         // Also cancel the producer via onTermination if play() was rejected
         // before any consumer started iterating the stream.
@@ -67,7 +71,18 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         weak let weakPlayer = player
         activeStream = continuation
         trackedPlayer = player
-        player.delegate = self
+        // A resumed player has the same identity. Capture the generation at
+        // registration, before either the callback or the main-actor hop.
+        let delegate = StreamDelegate { [weak self] playerID, event in
+            Task { @MainActor in
+                guard let self, self.generation == myGeneration,
+                      let current = self.trackedPlayer, ObjectIdentifier(current) == playerID else { return }
+                self.activeStream?.yield(event)
+                self.stopTracking()
+            }
+        }
+        registration = delegate
+        player.delegate = delegate
 
         let timerSequence = Timer.publish(every: updateInterval, on: .main, in: .common)
             .autoconnect()
@@ -92,28 +107,30 @@ public final class PlaybackProgressTracker: NSObject, PlaybackProgressTracking, 
         }
     }
 
-    // MARK: - AVAudioPlayerDelegate
+    // Keep the public delegate entry points for callers forwarding events.
+    // AVAudioPlayer itself receives a different delegate for each stream.
 
     public func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        let finishedPlayerID = ObjectIdentifier(player)
-
-        // Delegate is called on an arbitrary thread; hop to main actor and verify
-        // against the still-live `trackedPlayer` so a recycled address cannot match.
-        Task { @MainActor in
-            guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == finishedPlayerID else { return }
-            activeStream?.yield(flag ? .finished : .failed(nil))
-            stopTracking()
-        }
+        registration?.audioPlayerDidFinishPlaying(player, successfully: flag)
     }
 
     public func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
-        let failedPlayerID = ObjectIdentifier(player)
-        let message = error?.localizedDescription
+        registration?.audioPlayerDecodeErrorDidOccur(player, error: error)
+    }
+}
 
-        Task { @MainActor in
-            guard let trackedPlayer, ObjectIdentifier(trackedPlayer) == failedPlayerID else { return }
-            activeStream?.yield(.failed(message))
-            stopTracking()
-        }
+private final class StreamDelegate: NSObject, AVAudioPlayerDelegate {
+    private let send: @Sendable (ObjectIdentifier, ProgressEvent) -> Void
+
+    init(send: @escaping @Sendable (ObjectIdentifier, ProgressEvent) -> Void) {
+        self.send = send
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        send(ObjectIdentifier(player), flag ? .finished : .failed(nil))
+    }
+
+    func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        send(ObjectIdentifier(player), .failed(error?.localizedDescription))
     }
 }
