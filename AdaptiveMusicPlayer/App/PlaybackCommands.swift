@@ -54,18 +54,18 @@ struct PlaybackCommands: Commands {
             Divider()
 
             Button("Skip Backward") {
-                guard player.commandCapabilities.canSkipBackward else { return }
+                guard player.commandCapabilities.canSeek else { return }
                 player.send(.skipBackward)
             }
             .keyboardShortcut(.leftArrow, modifiers: [])
-            .disabled(!capabilities.canSkipBackward)
+            .disabled(!capabilities.canSeek)
 
             Button("Skip Forward") {
-                guard player.commandCapabilities.canSkipForward else { return }
+                guard player.commandCapabilities.canSeek else { return }
                 player.send(.skipForward)
             }
             .keyboardShortcut(.rightArrow, modifiers: [])
-            .disabled(!capabilities.canSkipForward)
+            .disabled(!capabilities.canSeek)
 
             Divider()
 

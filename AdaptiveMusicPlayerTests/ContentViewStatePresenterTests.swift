@@ -8,6 +8,41 @@ import Foundation
 struct ContentViewStatePresenterTests {
     private let presenter = ContentViewStatePresenter()
 
+    @Test("Window controls follow the menu policy throughout a session")
+    func commandParity() throws {
+        let store = PlaybackStateStore()
+        func checkParity() {
+            let menu = store.commandCapabilities
+            let window = store.contentViewState(sampleRateBanner: idleBanner)
+            #expect(window.transport.canPlayPause == menu.canTogglePlayPause)
+            #expect(window.transport.canStop == menu.canStopPlayback)
+            #expect(window.transport.canSkip == menu.canSeek)
+            #expect(window.sliderIsEnabled == menu.canSeek)
+            #expect(window.transport.canAdjustVolume == menu.canAdjustVolume)
+            #expect(window.transport.canPlayPreviousTrack == menu.canPlayPreviousTrack)
+            #expect(window.transport.canPlayNextTrack == menu.canPlayNextTrack)
+        }
+        checkParity()
+        store.dispatch(.loadStarted(preservedAudioInfo: nil, phase: .scanningFolder))
+        checkParity()
+        let tracks = (0..<3).map { URL(fileURLWithPath: "/tmp/\($0).wav") }
+        let playlist = try #require(ScopedPlaylist.folderPlaylist(tracks: tracks, folderAccesses: []))
+        let info = AudioInfo(fileName: "test.wav", displayTitle: "Test", duration: 10, sampleRate: 44_100)
+        for index in tracks.indices {
+            let selection = try #require(playlist.movingToTrack(at: index))
+            store.dispatch(.trackCommitted(playlist: selection, url: tracks[index], audioInfo: info, hardwareInfo: nil))
+            #expect(store.commandCapabilities.canPlayPreviousTrack == (index > 0))
+            #expect(store.commandCapabilities.canPlayNextTrack == (index < 2))
+            checkParity()
+            for action in [PlaybackAction.playbackStarting, .playbackStarted(audioInfo: info, hardwareInfo: nil),
+                           .playbackPaused(info), .playbackFinished(info),
+                           .loadStarted(preservedAudioInfo: info, phase: .loadingTrack)] {
+                store.dispatch(action)
+                checkParity()
+            }
+        }
+    }
+
     @Test("Unloaded state disables transport and hides playlist")
     func unloadedState() {
         let output = presenter.present(
