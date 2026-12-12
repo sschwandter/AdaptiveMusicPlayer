@@ -33,8 +33,7 @@ struct ContentViewStatePresenter {
             canPlayNextTrack: capabilities.canPlayNextTrack,
             canStop: capabilities.canStopPlayback,
             canAdjustVolume: capabilities.canAdjustVolume,
-            playPauseSymbolName: isPlaying ? "pause.fill" : "play.fill",
-            playPauseHelp: isPlaying ? "Pause (Space)" : "Play (Space)"
+            toggleAction: capabilities.toggleAction
         )
         let playlist = PlaylistBrowserPresentation(
             isVisible: hasPlaylist && hasLoadedFile,

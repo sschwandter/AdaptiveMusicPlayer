@@ -258,10 +258,9 @@ final class PlaybackController {
     // MARK: - Playback Control
 
     private func togglePlayPause() {
-        if stateStore.isPlaying || stateStore.isStartingPlayback {
-            pause()
-        } else {
-            startPlayback()
+        switch stateStore.commandCapabilities.toggleAction {
+        case .play: startPlayback()
+        case .pause, .cancelStart: pause()
         }
     }
 
