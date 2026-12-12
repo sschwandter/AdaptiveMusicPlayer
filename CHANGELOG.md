@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.2](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.1...AdaptiveMusicPlayer-v0.9.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* coordinate device snapshots and pending rate changes ([bb6bd00](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/bb6bd00518628a18529fa62c171836340d2842f1))
+* coordinate device snapshots and pending rate changes ([eecbf3f](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/eecbf3fc348cd2cfd38fb90c2ff98b437a21c4c8))
+
+
+### Performance Improvements
+
+* index playlist titles and reuse rows across progress updates ([129b28a](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/129b28a71d1fb8b9f3c011caaf639da2e9d9a617))
+* index playlist titles and reuse rows across progress updates ([633375d](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/633375da2ab91b532bed55b7594bedff801a9e10))
+
 ## [0.9.1](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.0...AdaptiveMusicPlayer-v0.9.1) (2026-12-12)
 
 
