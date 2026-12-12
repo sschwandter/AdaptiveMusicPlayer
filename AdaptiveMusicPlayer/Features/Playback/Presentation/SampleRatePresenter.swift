@@ -40,16 +40,23 @@ struct SampleRatePresentationOutput {
 }
 
 struct SampleRatePresenter {
+    private enum RateSupport {
+        case unknown, supported, unsupported
+    }
+
     func build(from input: SampleRatePresentationInput) -> SampleRatePresentationOutput {
         let hardwareDeviceDisplayName = hardwareDeviceDisplayName(for: input)
         let hasMismatch = hasSampleRateMismatch(for: input)
+        let support = hasMismatch ? rateSupport(for: input) : .unknown
         let statusDetail = sampleRateStatusDetail(
             for: input,
+            support: support,
             hardwareDeviceDisplayName: hardwareDeviceDisplayName,
             hasMismatch: hasMismatch
         )
         let banner = sampleRateBannerPresentation(
             for: input,
+            support: support,
             statusDetail: statusDetail,
             hasMismatch: hasMismatch
         )
@@ -80,6 +87,7 @@ struct SampleRatePresenter {
 
     private func sampleRateBannerPresentation(
         for input: SampleRatePresentationInput,
+        support: RateSupport,
         statusDetail: String,
         hasMismatch: Bool
     ) -> SampleRateBannerPresentation {
@@ -137,7 +145,7 @@ struct SampleRatePresenter {
 
         let routeDescription = sampleRateRouteDescription(for: input)
 
-        if deviceSupportsFileSampleRate(for: input) {
+        if support != .unsupported {
             guard input.isAttemptingPlaybackStart else {
                 return SampleRateBannerPresentation(
                     title: "Resampling",
@@ -148,7 +156,7 @@ struct SampleRatePresenter {
                 )
             }
             return SampleRateBannerPresentation(
-                title: "Switching",
+                title: support == .unknown ? "Rate Mismatch" : "Switching",
                 detail: routeDescription,
                 iconName: "arrow.triangle.2.circlepath.circle.fill",
                 helpText: statusDetail,
@@ -173,6 +181,7 @@ struct SampleRatePresenter {
 
     private func sampleRateStatusDetail(
         for input: SampleRatePresentationInput,
+        support: RateSupport,
         hardwareDeviceDisplayName: String,
         hasMismatch: Bool
     ) -> String {
@@ -188,7 +197,16 @@ struct SampleRatePresenter {
             return "Matched on \(hardwareDeviceDisplayName). Playback is running at the file's native rate."
         }
 
-        if hasKnownSupportedRates(for: input) && !deviceSupportsFileSampleRate(for: input) {
+        if support == .unknown {
+            let current = Self.formatSampleRate(input.hardwareSampleRate)
+            let file = Self.formatSampleRate(input.fileSampleRate)
+            let detail = "The file is at \(file) and \(hardwareDeviceDisplayName) is at \(current). Supported rates are unavailable."
+            return input.isPlaying && !input.isAttemptingPlaybackStart
+                ? "\(detail) Playback is being resampled."
+                : detail
+        }
+
+        if support == .unsupported {
             let supportedRatesDescription = supportedHardwareSampleRatesDescription(for: input)
             return "\(hardwareDeviceDisplayName) does not advertise support for \(Self.formatSampleRate(input.fileSampleRate)). Supported rates: \(supportedRatesDescription)."
         }
@@ -200,21 +218,18 @@ struct SampleRatePresenter {
         return "\(mismatch) Playback will be resampled unless the device switches."
     }
 
-    private func hasKnownSupportedRates(for input: SampleRatePresentationInput) -> Bool {
-        !input.supportedHardwareSampleRateRanges.isEmpty || !input.supportedHardwareSampleRates.isEmpty
-    }
-
-    private func deviceSupportsFileSampleRate(for input: SampleRatePresentationInput) -> Bool {
+    private func rateSupport(for input: SampleRatePresentationInput) -> RateSupport {
         // Prefer Core Audio's raw min-max ranges over the expanded display list
         // so devices advertising continuous ranges match any rate within bounds.
         if !input.supportedHardwareSampleRateRanges.isEmpty {
             return SampleRateSupport.isSupported(
                 input.fileSampleRate,
                 by: input.supportedHardwareSampleRateRanges
-            )
+            ) ? .supported : .unsupported
         }
-        return !input.supportedHardwareSampleRates.isEmpty &&
-            Self.sampleRate(input.fileSampleRate, isWithin: input.supportedHardwareSampleRates)
+        guard !input.supportedHardwareSampleRates.isEmpty else { return .unknown }
+        return Self.sampleRate(input.fileSampleRate, isWithin: input.supportedHardwareSampleRates)
+            ? .supported : .unsupported
     }
 
     static func formatSampleRate(_ sampleRate: Double) -> String {
