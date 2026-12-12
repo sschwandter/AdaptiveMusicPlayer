@@ -2,7 +2,7 @@ import AdaptiveMusicPlayerCore
 import Foundation
 
 /// Central app-level orchestrator for loading, playlist navigation, playback
-/// control, sample-rate startup, and playback lifetime tasks.
+/// control, sample-rate startup, and autoplay decisions.
 ///
 /// Design invariants:
 /// - At most one async transition (load, playback start, or load+autoplay) is
@@ -16,15 +16,11 @@ import Foundation
 ///   with zero `await`s after one `isCurrentTransition` check.
 @MainActor
 final class PlaybackController {
-    private enum Constants {
-        static let progressUpdateInterval: TimeInterval = 0.1
-        static let hardwareRefreshInterval: Duration = .seconds(5)
-    }
-
     private let stateStore: PlaybackStateStore
     private let engine: AudioPlaybackEngine
     private let trackPreparer: TrackPreparing
-    private let progressTracker: PlaybackProgressTracking
+    private let titleLoader: PlaylistTitleLoader
+    private let playbackLifetime: PlaybackLifetime
     private let fetchHardwareInfo: @MainActor () async -> AudioDeviceInfo?
     private let revealInFinder: @MainActor (URL) -> Void
 
@@ -32,15 +28,6 @@ final class PlaybackController {
     private var activeTransitionTask: Task<Void, Never>?
     private var transitionGeneration: UInt64 = 0
     private var activeTransitionAutoplays = false
-
-    // Long-lived tasks owned strictly by the active `.playing` state
-    private var progressTrackingTask: Task<Void, Never>?
-    private var hardwareRefreshTask: Task<Void, Never>?
-
-    // Background playlist title loading scoped to the committed playlist
-    private var playlistTitleLoadingTask: Task<Void, Never>?
-    private var playlistTitleLoadingGeneration: UInt64 = 0
-    private var playlistTitleLoadingTracks: [URL] = []
 
     init(
         stateStore: PlaybackStateStore,
@@ -53,7 +40,12 @@ final class PlaybackController {
         self.stateStore = stateStore
         self.engine = engine
         self.trackPreparer = trackPreparer
-        self.progressTracker = progressTracker
+        self.titleLoader = PlaylistTitleLoader(stateStore: stateStore, trackPreparer: trackPreparer)
+        self.playbackLifetime = PlaybackLifetime(
+            progressTracker: progressTracker,
+            stateStore: stateStore,
+            fetchHardwareInfo: fetchHardwareInfo
+        )
         self.fetchHardwareInfo = fetchHardwareInfo
         self.revealInFinder = revealInFinder
     }
@@ -69,16 +61,11 @@ final class PlaybackController {
     }
 
     func waitForPlaylistTitleLoading() async {
-        while let task = playlistTitleLoadingTask {
-            await task.value
-        }
+        await titleLoader.waitForCompletion()
     }
 
     deinit {
         activeTransitionTask?.cancel()
-        playlistTitleLoadingTask?.cancel()
-        progressTrackingTask?.cancel()
-        hardwareRefreshTask?.cancel()
     }
 
     func send(_ command: PlaybackCommand) {
@@ -192,7 +179,7 @@ final class PlaybackController {
         // and `activePlaylist` intact until commit so cancellation or failure
         // leaves the previous track ready at 0:00 without rollback logic.
         _ = engine.stop()
-        stopPlaybackLifetimeTasks()
+        playbackLifetime.stop()
         dispatch(.loadStarted(preservedAudioInfo: engine.currentAudioInfo, phase: initialPhase))
 
         runTransition(generation: generation) { [weak self] in
@@ -247,7 +234,7 @@ final class PlaybackController {
                 hardwareInfo: hardwareInfo
             )
         )
-        startPlaylistTitleLoadingIfNeeded(for: scopedPlaylist)
+        titleLoader.loadIfNeeded(for: scopedPlaylist.playlist.tracks)
 
         if autoplayOnSuccess {
             dispatch(.playbackStarting)
@@ -288,18 +275,11 @@ final class PlaybackController {
 
         // Atomic synchronous commit on @MainActor (zero awaits):
         let isAtEnd = stateStore.isFinished
-        stopPlaybackLifetimeTasks()
-        let progressStream = engine.trackProgress(
-            using: progressTracker,
-            updateInterval: Constants.progressUpdateInterval
-        )
-        do {
+        try playbackLifetime.start(engine: engine) {
             let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
             dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
-            startPlaybackLifetimeTasks(progressStream: progressStream)
-        } catch {
-            progressTracker.stopTracking()
-            throw error
+        } onEvent: { [weak self] event in
+            self?.handleProgressEvent(event)
         }
     }
 
@@ -308,14 +288,14 @@ final class PlaybackController {
             // `AVAudioPlayer` has not started yet (still syncing sample rate or
             // fetching hardware info), so cancel startup instead of calling `engine.pause()`.
             cancelActiveTransition()
-            stopPlaybackLifetimeTasks()
+            playbackLifetime.stop()
             dispatch(.playbackStartCancelled)
             return
         }
 
         do {
             let audioInfo = try engine.pause()
-            stopPlaybackLifetimeTasks()
+            playbackLifetime.stop()
             dispatch(.playbackPaused(audioInfo))
         } catch let error as PlaybackError {
             dispatch(.failed(error))
@@ -327,7 +307,7 @@ final class PlaybackController {
     private func stop() {
         cancelActiveTransition()
         let stoppedAudioInfo = engine.stop()
-        stopPlaybackLifetimeTasks()
+        playbackLifetime.stop()
         dispatch(.playbackStopped(preservedAudioInfo: stoppedAudioInfo))
     }
 
@@ -418,116 +398,28 @@ final class PlaybackController {
         }
     }
 
-    // MARK: - Playback Lifetime Tasks
+    // MARK: - Playback Events
 
-    /// Begin the long-lived tasks that should run only while playback is
-    /// actively running. The matching `stopPlaybackLifetimeTasks()` must be
-    /// called on every exit from the playing state so background work cannot
-    /// leak.
-    private func startPlaybackLifetimeTasks(progressStream: AsyncStream<ProgressEvent>) {
-        // Safety-net poll alongside `AudioHardwareMonitor`: some DACs and
-        // drivers change sample rate or output state without firing a Core Audio
-        // property callback, so refresh periodically while audio is playing.
-        hardwareRefreshTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Constants.hardwareRefreshInterval)
-                guard !Task.isCancelled, let self else { return }
-                let deviceInfo = await self.fetchHardwareInfo()
-                guard !Task.isCancelled else { return }
-                self.dispatch(.hardwareInfoChanged(deviceInfo))
-            }
+    private func handleProgressEvent(_ event: ProgressEvent) {
+        switch event {
+        case .progress(let time):
+            dispatch(.progressChanged(time))
+        case .finished:
+            handlePlaybackFinished()
+        case .failed(let reason):
+            handlePlaybackFailed(reason: reason)
         }
-
-        // Capture the stream by value and re-acquire `self` weakly per event so
-        // the task never retains the controller past its owner's lifetime.
-        progressTrackingTask = Task { @MainActor [weak self] in
-            for await event in progressStream {
-                // A delivered event can resume after Stop or a replacement
-                // cancelled this session's consumer on the main actor.
-                guard !Task.isCancelled, let self else { return }
-
-                switch event {
-                case .progress(let time):
-                    self.dispatch(.progressChanged(time))
-
-                case .finished:
-                    self.handlePlaybackFinished()
-
-                case .failed(let reason):
-                    self.handlePlaybackFailed(reason: reason)
-                }
-            }
-        }
-    }
-
-    private func stopPlaybackLifetimeTasks() {
-        progressTrackingTask?.cancel()
-        progressTrackingTask = nil
-        hardwareRefreshTask?.cancel()
-        hardwareRefreshTask = nil
-        progressTracker.stopTracking()
-    }
-
-    // MARK: - Playlist Title Loading
-
-    private func startPlaylistTitleLoadingIfNeeded(for scopedPlaylist: ScopedPlaylist) {
-        let tracks = scopedPlaylist.playlist.tracks
-        guard tracks != playlistTitleLoadingTracks else { return }
-
-        cancelPlaylistTitleLoading()
-        playlistTitleLoadingTracks = tracks
-
-        let cachedTitles = stateStore.sessionState.displayTitlesByTrackURL
-        let unresolvedTracks = tracks.filter { cachedTitles[$0] == nil }
-        guard !unresolvedTracks.isEmpty else { return }
-
-        let generation = playlistTitleLoadingGeneration
-        let titleStream = trackPreparer.loadDisplayTitles(for: unresolvedTracks)
-
-        playlistTitleLoadingTask = Task { @MainActor [weak self] in
-            defer {
-                if let self, self.playlistTitleLoadingGeneration == generation {
-                    self.playlistTitleLoadingTask = nil
-                }
-            }
-
-            for await resolvedTitle in titleStream {
-                guard let self,
-                      self.playlistTitleLoadingGeneration == generation,
-                      !Task.isCancelled else {
-                    return
-                }
-
-                guard self.stateStore.sessionState.displayTitlesByTrackURL[resolvedTitle.url] == nil else {
-                    continue
-                }
-
-                self.dispatch(
-                    .trackDisplayTitleLoaded(
-                        url: resolvedTitle.url,
-                        title: resolvedTitle.title
-                    )
-                )
-            }
-        }
-    }
-
-    private func cancelPlaylistTitleLoading() {
-        playlistTitleLoadingGeneration &+= 1
-        playlistTitleLoadingTask?.cancel()
-        playlistTitleLoadingTask = nil
-        playlistTitleLoadingTracks = []
     }
 
     private func handlePlaybackFinished() {
-        stopPlaybackLifetimeTasks()
+        playbackLifetime.stop()
         if !loadAdjacentTrack(next: true, trigger: .trackFinished) {
             dispatch(.playbackFinished(engine.currentAudioInfo))
         }
     }
 
     private func handlePlaybackFailed(reason: String?) {
-        stopPlaybackLifetimeTasks()
+        playbackLifetime.stop()
         let preservedAudioInfo = engine.stop()
         dispatch(.playbackStopped(preservedAudioInfo: preservedAudioInfo))
         dispatch(.failed(.playbackInterrupted(reason)))
