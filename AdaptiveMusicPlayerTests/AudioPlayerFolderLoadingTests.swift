@@ -9,6 +9,61 @@ import os
 @MainActor
 struct AudioPlayerFolderLoadingTests {
 
+    @Test("Imports start at the first readable track and retain the original playlist",
+          arguments: [false, true], [1, 2])
+    func damagedLeadingFiles(drop: Bool, damaged: Int) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let files = (0...damaged).map { folder.appending(path: "\($0).wav") }
+        for file in files.dropLast() { try TemporaryFolder.writeFile(at: file) }
+        let good = try #require(files.last)
+        try TemporaryFolder.writeWaveFile(at: good)
+        let players = RecordingPlayerFactory()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { nil }
+        )
+        controller.send(drop ? .loadDroppedItems(urls: files) : .loadFolder(url: folder, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        await controller.waitForPlaylistTitleLoading()
+        #expect(store.currentFileName == good.lastPathComponent)
+        #expect(store.activePlaylist?.currentIndex == damaged)
+        #expect(store.activePlaylist?.trackCount == files.count)
+        #expect(store.isPlaying)
+        #expect(!store.hasError)
+        #expect(players.playCount == 1)
+    }
+
+    @Test("An unreadable folder leaves the previous player installed and ready")
+    func allCandidatesFail() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let old = folder.appending(path: "old.wav")
+        try TemporaryFolder.writeWaveFile(at: old)
+        let album = folder.appending(path: "album")
+        for name in ["1.wav", "2.wav"] { try TemporaryFolder.writeFile(at: album.appending(path: name)) }
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let engine = AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer)
+        let controller = PlaybackController(
+            stateStore: store, engine: engine, progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { nil }
+        )
+        controller.send(.loadFile(url: old, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        controller.send(.loadFolder(url: album, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        #expect(store.errorMessage?.contains("None of the 2 tracks") == true)
+        #expect(store.currentTrackURL == old)
+        #expect(engine.currentAudioInfo?.fileName == "old.wav")
+        #expect(!store.isPlaying)
+        #expect(store.currentTime == 0)
+        #expect(players.playCount == 1)
+    }
+
     @Test("Loading a folder builds a playable playlist from discovered files and auto-starts")
     func loadFolderBuildsPlaylist() async throws {
         let rootFolder = try TemporaryFolder.make()
