@@ -5,6 +5,8 @@ import Foundation
 @testable import AdaptiveMusicPlayer
 
 final class StubAudioPlayer: AVAudioPlayer {
+    var onPlay: ((StubAudioPlayer) -> Void)?
+    private(set) var hadDelegateAtPlay = false
     var playResult: Bool
     var playCallCount = 0
     var pauseCallCount = 0
@@ -33,6 +35,8 @@ final class StubAudioPlayer: AVAudioPlayer {
     override func play() -> Bool {
         playCallCount += 1
         lastPlayStartTime = storedCurrentTime
+        hadDelegateAtPlay = delegate != nil
+        onPlay?(self)
         return playResult
     }
 
@@ -181,6 +185,9 @@ final class RecordingPlaybackProgressTracker: PlaybackProgressTracking {
 
     func stopTracking() {
         stopCallCount += 1
+        streamContinuation?.finish()
+        streamContinuation = nil
+        trackedPlayer = nil
     }
 
     func trackProgressStream(

@@ -80,7 +80,7 @@ UI-free, AppKit-free playback framework (nonisolated by default; specific types 
 3. **Generation-checked synchronous commit on `@MainActor` (zero `await`s):**
    - Guard `isCurrentTransition(generation)` (`generation == transitionGeneration && !Task.isCancelled`).
    - Load commit: `engine.install(audioData:volume:)` + `.trackCommitted`, followed by starting background playlist title loading (`playlistTitleLoadingTask`) when the committed playlist tracks changed and have unresolved titles (streaming `.trackDisplayTitleLoaded` updates with generation + active-playlist guards; cancelled when replaced or on `deinit`). If `PlaybackPolicy.shouldAutoplay(...)` is true, the same transition then dispatches `.playbackStarting` and runs playback startup (a second prepare -> commit step).
-   - Start commit: `engine.startPlaying(isAtEnd:)` + `.playbackStarted` + start lifetime tasks.
+   - Start commit: register the progress delegate synchronously with `Task.immediate` before `engine.startPlaying(isAtEnd:)`. On success, dispatch `.playbackStarted` and consume the buffered stream. On failure, detach the delegate and finish the stream.
 
 **Failure & cancellation preservation:** Because `AVAudioPlayer` replacement and `activePlaylist` updates happen only at commit time, a cancelled or failed load leaves the previously installed track (stopped at `0:00`) and playlist intact without rollback logic (if no track was loaded yet, an error transitions `playback` to `.unavailable`). If autoplay startup fails or is cancelled *after* track commit, the newly committed track remains installed.
 

@@ -289,9 +289,19 @@ final class PlaybackController {
 
         // Atomic synchronous commit on @MainActor (zero awaits):
         let isAtEnd = stateStore.isFinished
-        let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
-        dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
-        startPlaybackLifetimeTasks()
+        stopPlaybackLifetimeTasks()
+        let progressStream = engine.trackProgress(
+            using: progressTracker,
+            updateInterval: Constants.progressUpdateInterval
+        )
+        do {
+            let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
+            dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
+            startPlaybackLifetimeTasks(progressStream: progressStream)
+        } catch {
+            progressTracker.stopTracking()
+            throw error
+        }
     }
 
     private func pause() {
@@ -415,9 +425,7 @@ final class PlaybackController {
     /// actively running. The matching `stopPlaybackLifetimeTasks()` must be
     /// called on every exit from the playing state so background work cannot
     /// leak.
-    private func startPlaybackLifetimeTasks() {
-        stopPlaybackLifetimeTasks()
-
+    private func startPlaybackLifetimeTasks(progressStream: AsyncStream<ProgressEvent>) {
         // Safety-net poll alongside `AudioHardwareMonitor`: some DACs and
         // drivers change sample rate or output state without firing a Core Audio
         // property callback, so refresh periodically while audio is playing.
@@ -433,10 +441,6 @@ final class PlaybackController {
 
         // Capture the stream by value and re-acquire `self` weakly per event so
         // the task never retains the controller past its owner's lifetime.
-        let progressStream = engine.trackProgress(
-            using: progressTracker,
-            updateInterval: Constants.progressUpdateInterval
-        )
         progressTrackingTask = Task { @MainActor [weak self] in
             for await event in progressStream {
                 // A delivered event can resume after Stop or a replacement
