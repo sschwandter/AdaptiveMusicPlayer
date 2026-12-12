@@ -37,7 +37,7 @@ struct ContentViewStatePresenterTests {
             checkParity()
             for action in [PlaybackAction.playbackStarting,
                            .playbackStarted(audioInfo: info, hardwareInfo: nil, position: 0),
-                           .playbackPaused(info), .playbackFinished(info),
+                           .playbackPaused(info, position: 0), .playbackFinished(info),
                            .loadStarted(preservedAudioInfo: info, phase: .loadingTrack)] {
                 store.dispatch(action)
                 checkParity()

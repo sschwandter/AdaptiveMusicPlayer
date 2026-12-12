@@ -168,7 +168,7 @@ struct PlaybackSessionReducerTests {
         )
         let pausedState = reducer.reduce(
             state: progressState,
-            action: .playbackPaused(audioInfo)
+            action: .playbackPaused(audioInfo, position: 4.5)
         )
         let stoppedState = reducer.reduce(
             state: pausedState,
@@ -189,7 +189,7 @@ struct PlaybackSessionReducerTests {
         #expect(playingState.activity == .idle)
         #expect(progressState.currentTime == 4)
         #expect(!pausedState.isPlaying)
-        #expect(pausedState.currentTime == 4)
+        #expect(pausedState.currentTime == 4.5)
         guard case .paused(let pausedInfo) = pausedState.playback else {
             Issue.record("Expected paused playback state.")
             return

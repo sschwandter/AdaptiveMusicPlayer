@@ -296,7 +296,7 @@ final class PlaybackController {
         do {
             let audioInfo = try engine.pause()
             playbackLifetime.stop()
-            dispatch(.playbackPaused(audioInfo))
+            dispatch(.playbackPaused(audioInfo, position: engine.currentTime))
         } catch let error as PlaybackError {
             dispatch(.failed(error))
         } catch {
@@ -323,10 +323,16 @@ final class PlaybackController {
         }
     }
 
+    // At natural completion the player may have rewound, but skip should
+    // still start from the displayed end of the track.
+    private var skipOrigin: Double {
+        stateStore.isFinished ? stateStore.duration : engine.currentTime
+    }
+
     private func skipForward() {
         dispatch(.seekStarted)
         do {
-            let newTime = try engine.skipForward(from: stateStore.currentTime)
+            let newTime = try engine.skipForward(from: skipOrigin)
             dispatch(.seekFinished(newTime))
         } catch let error as PlaybackError {
             dispatch(.commandIgnored(error))
@@ -338,7 +344,7 @@ final class PlaybackController {
     private func skipBackward() {
         dispatch(.seekStarted)
         do {
-            let newTime = try engine.skipBackward(from: stateStore.currentTime)
+            let newTime = try engine.skipBackward(from: skipOrigin)
             dispatch(.seekFinished(newTime))
         } catch let error as PlaybackError {
             dispatch(.commandIgnored(error))
@@ -402,8 +408,9 @@ final class PlaybackController {
 
     private func handleProgressEvent(_ event: ProgressEvent) {
         switch event {
-        case .progress(let time):
-            dispatch(.progressChanged(time))
+        case .progress:
+            // A seek can complete between sampling and delivery of this tick.
+            dispatch(.progressChanged(engine.currentTime))
         case .finished:
             handlePlaybackFinished()
         case .failed(let reason):

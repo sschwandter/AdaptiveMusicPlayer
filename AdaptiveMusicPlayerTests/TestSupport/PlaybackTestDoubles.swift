@@ -183,6 +183,11 @@ final class RecordingPlaybackProgressTracker: PlaybackProgressTracking {
     private(set) var stopCallCount = 0
     private(set) var streamContinuation: AsyncStream<ProgressEvent>.Continuation?
 
+    func advance(to time: TimeInterval) {
+        trackedPlayer?.currentTime = time
+        streamContinuation?.yield(.progress(time))
+    }
+
     func stopTracking() {
         stopCallCount += 1
         streamContinuation?.finish()
