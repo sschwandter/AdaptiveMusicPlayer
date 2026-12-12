@@ -3,6 +3,11 @@ import SwiftUI
 
 /// Keeps the hosting window within its screen's visible frame whenever its size changes.
 nonisolated enum WindowScreenFitting {
+    static func playlistSpace(windowHeight: CGFloat, viewportHeight: CGFloat, visibleHeight: CGFloat) -> CGFloat {
+        let fixedHeight = max(0, windowHeight - viewportHeight)
+        return max(0, floor(visibleHeight - fixedHeight))
+    }
+
     static func fittedFrame(for frame: CGRect, within visibleFrame: CGRect) -> CGRect {
         guard !visibleFrame.isNull, !visibleFrame.isEmpty else { return frame }
 
@@ -14,25 +19,72 @@ nonisolated enum WindowScreenFitting {
     }
 }
 
-private struct WindowScreenFittingModifier: NSViewRepresentable {
-    var onHeightOverflow: ((CGFloat) -> Void)?
-    var onScreenChange: (() -> Void)?
+/// Measure the actual scroll viewport after AppKit has finished layout. The
+/// remaining window height includes the title bar, header and transport.
+struct PlaylistHeightReader: NSViewRepresentable {
+    let onChange: (CGFloat) -> Void
 
-    func makeNSView(context: Context) -> ObserverView {
-        let view = ObserverView()
-        view.onHeightOverflow = onHeightOverflow
-        view.onScreenChange = onScreenChange
+    func makeNSView(context: Context) -> Reader {
+        let view = Reader()
+        view.onChange = onChange
         return view
     }
 
-    func updateNSView(_ nsView: ObserverView, context: Context) {
-        nsView.onHeightOverflow = onHeightOverflow
-        nsView.onScreenChange = onScreenChange
+    func updateNSView(_ view: Reader, context: Context) {
+        view.onChange = onChange
     }
 
+    final class Reader: NSView {
+        var onChange: ((CGFloat) -> Void)?
+        private var scheduled = false
+        private var lastSpace: CGFloat?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+            center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
+            center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            guard let window else { return }
+            for name in [NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
+                center.addObserver(self, selector: #selector(scheduleMeasurement), name: name, object: window)
+            }
+            center.addObserver(self, selector: #selector(scheduleMeasurement),
+                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            scheduleMeasurement()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            scheduleMeasurement()
+        }
+
+        @objc private func scheduleMeasurement() {
+            guard !scheduled else { return }
+            scheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                guard let window = self.window, self.bounds.height > 0,
+                      let screen = window.screen ?? NSScreen.main else { return }
+                let space = WindowScreenFitting.playlistSpace(
+                    windowHeight: window.frame.height,
+                    viewportHeight: self.bounds.height,
+                    visibleHeight: screen.visibleFrame.height
+                )
+                guard space != self.lastSpace else { return }
+                self.lastSpace = space
+                self.onChange?(space)
+            }
+        }
+    }
+}
+
+private struct WindowScreenFittingModifier: NSViewRepresentable {
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+    func updateNSView(_ nsView: ObserverView, context: Context) {}
+
     final class ObserverView: NSView {
-        var onHeightOverflow: ((CGFloat) -> Void)?
-        var onScreenChange: (() -> Void)?
         private var lastWindowSize: CGSize = .zero
         private var isFitting = false
         private var pendingFitWorkItem: DispatchWorkItem?
@@ -50,7 +102,8 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
-            lastWindowSize = window.frame.size
+            lastWindowSize = .zero
+            windowDidResize()
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(windowDidResize),
@@ -66,9 +119,8 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
         }
 
         @objc private func windowDidChangeScreen() {
-            DispatchQueue.main.async { [weak self] in
-                self?.onScreenChange?()
-            }
+            lastWindowSize = .zero
+            windowDidResize()
         }
 
         @objc private func windowDidResize() {
@@ -84,11 +136,6 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
                 guard let self, !self.isFitting, let window,
                       let screen = window.screen ?? NSScreen.main else { return }
                 self.pendingFitWorkItem = nil
-
-                let overflow = window.frame.height - screen.visibleFrame.height
-                if overflow > 0.5 {
-                    self.onHeightOverflow?(ceil(overflow))
-                }
 
                 let target = WindowScreenFitting.fittedFrame(for: window.frame, within: screen.visibleFrame)
                 guard abs(target.minX - window.frame.minX) > 0.5
@@ -121,15 +168,7 @@ private struct WindowScreenFittingModifier: NSViewRepresentable {
 }
 
 extension View {
-    func fitWindowToScreenOnResize(
-        onHeightOverflow: ((CGFloat) -> Void)? = nil,
-        onScreenChange: (() -> Void)? = nil
-    ) -> some View {
-        background(
-            WindowScreenFittingModifier(
-                onHeightOverflow: onHeightOverflow,
-                onScreenChange: onScreenChange
-            )
-        )
+    func fitWindowToScreenOnResize() -> some View {
+        background(WindowScreenFittingModifier())
     }
 }
