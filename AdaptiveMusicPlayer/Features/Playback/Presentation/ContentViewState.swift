@@ -21,7 +21,7 @@ struct PlaylistTrackRow: Identifiable, Equatable {
     let url: URL
     let index: Int
     let isCurrent: Bool
-    let displayTitle: String
+    var displayTitle: String
 
     var id: URL { url }
     var title: String { displayTitle }
