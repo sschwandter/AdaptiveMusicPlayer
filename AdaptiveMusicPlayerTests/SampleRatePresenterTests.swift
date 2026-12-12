@@ -44,6 +44,39 @@ struct SampleRatePresenterTests {
         #expect(output.banner.style == .matched)
     }
 
+    @Test("Matched help stays accurate before, during and after startup")
+    func matchedHelp() {
+        for (playing, starting) in [(false, false), (false, true), (true, true), (true, false)] {
+            let output = presenter.build(from: SampleRatePresentationInput(
+                fileSampleRate: 44_100,
+                hardwareSampleRate: 44_100,
+                hardwareDeviceName: "Test DAC",
+                supportedHardwareSampleRates: [],
+                isPlaying: playing,
+                isAttemptingPlaybackStart: starting
+            ))
+            #expect(output.banner.helpText == "The sample rate on Test DAC matches the file's native rate.")
+            #expect(output.statusDetail == output.banner.helpText)
+        }
+    }
+
+    @Test("Close mismatches remain distinct in the banner and help")
+    func closeMismatch() {
+        for rates: [Double] in [[], [48_000], [48_010]] {
+            let output = presenter.build(from: SampleRatePresentationInput(
+                fileSampleRate: 48_000,
+                hardwareSampleRate: 48_010,
+                hardwareDeviceName: "Test DAC",
+                supportedHardwareSampleRates: rates,
+                isPlaying: true,
+                isAttemptingPlaybackStart: false
+            ))
+            #expect(output.banner.detail == "48000 Hz -> 48010 Hz")
+            #expect(output.banner.helpText.contains("48000 Hz"))
+            #expect(output.banner.helpText.contains("48010 Hz"))
+        }
+    }
+
     @Test("Supported mismatch stays neutral before playback starts")
     func supportedMismatchBeforePlayback() {
         let output = presenter.build(
