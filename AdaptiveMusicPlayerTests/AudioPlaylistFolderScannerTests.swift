@@ -1,10 +1,44 @@
 import Testing
+import Synchronization
 import Foundation
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
 @Suite("AudioPlaylistFolderScanner Tests")
 struct AudioPlaylistFolderScannerTests {
+
+    @Test("Cancellation stops classification at the next candidate")
+    func cancelClassification() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let urls = (0..<1_000).map { folder.appending(path: "\($0).wav") }
+        let classifier = CancellingClassifier()
+        let scanner = AudioPlaylistFolderScanner(
+            directoryEnumerator: StubDirectoryTreeEnumerator(urls: urls),
+            audioFileClassifier: classifier
+        )
+        let scan = Task.detached { try await scanner.scan(folderURL: folder) }
+        await #expect(throws: CancellationError.self) { try await scan.value }
+        #expect(classifier.calls.withLock { $0 } == 1)
+    }
+
+    @Test("Cancellation stops resolving paths during drop deduplication")
+    func cancelDeduplication() async throws {
+        let urls = (0..<1_000).map { URL(fileURLWithPath: "/tmp/\($0).wav") }
+        let worker = Task.detached {
+            var calls = 0
+            do {
+                _ = try TrackPreparationService.deduplicate(urls) { url in
+                    calls += 1
+                    if calls == 3 { withUnsafeCurrentTask { $0?.cancel() } }
+                    return url
+                }
+                Issue.record("Expected cancellation during path resolution")
+            } catch is CancellationError {}
+            return calls
+        }
+        #expect(try await worker.value == 3)
+    }
 
     @Test("Recursively scans folders, keeps playable files, and sorts by full path")
     func scansRecursivelyAndSortsByPath() async throws {
@@ -72,5 +106,16 @@ struct AudioPlaylistFolderScannerTests {
             result.map(canonicalTestFileURL) ==
             [expectedAudio, alsoPlayable].map(canonicalTestFileURL)
         )
+    }
+}
+
+private nonisolated final class CancellingClassifier: PlayableAudioFileClassifying {
+    let calls = Mutex(0)
+
+    func isPlayableFile(at url: URL) -> Bool {
+        if calls.withLock({ $0 += 1; return $0 == 1 }) {
+            withUnsafeCurrentTask { $0?.cancel() }
+        }
+        return false
     }
 }
