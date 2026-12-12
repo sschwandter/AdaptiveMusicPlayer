@@ -6,6 +6,51 @@ import Foundation
 @Suite("PlaybackController Lifecycle Tests")
 @MainActor
 struct PlaybackControllerLifecycleTests {
+    @Test("Disposing the owner during load or autoplay cancels the suspended transition",
+          arguments: [false, true])
+    func disposeWhileSuspended(duringStartup: Bool) async throws {
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let engine = AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer)
+        let preparer = TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100))
+        var pending: CheckedContinuation<Void, Never>?
+        var cancelled: Bool?
+        var reads = 0
+        var owner: PlaybackController? = PlaybackController(
+            stateStore: store, engine: engine, trackPreparer: preparer,
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: {
+                reads += 1
+                if reads == (duringStartup ? 2 : 1) {
+                    await withCheckedContinuation { pending = $0 }
+                    cancelled = Task.isCancelled
+                }
+                return nil
+            }
+        )
+        weak let released = owner
+        owner?.send(.loadFile(url: URL(fileURLWithPath: "/tmp/old.wav"), importerDismissalDelay: .zero))
+        try await waitUntil { pending != nil }
+        #expect(store.isStartingPlayback == duringStartup)
+        #expect(engine.hasActivePlayer == duringStartup)
+        owner = nil
+        #expect(released == nil)
+
+        let replacement = PlaybackController(
+            stateStore: store, engine: engine, trackPreparer: preparer,
+            progressTracker: RecordingPlaybackProgressTracker(), fetchHardwareInfo: { nil }
+        )
+        replacement.send(.loadFile(url: URL(fileURLWithPath: "/tmp/new.wav"), importerDismissalDelay: .zero))
+        await replacement.waitForCurrentActivity()
+        pending?.resume()
+        try await waitUntil { cancelled != nil }
+        #expect(cancelled == true)
+        #expect(store.currentFileName == "new.wav")
+        #expect(engine.currentAudioInfo?.fileName == "new.wav")
+        #expect(players.playCount == 1)
+        #expect(store.isPlaying)
+    }
+
     @Test("controller deallocates while playback is active")
     func controllerDeallocatesDuringActivePlayback() async throws {
         weak var weakController: PlaybackController?

@@ -182,14 +182,29 @@ final class PlaybackController {
         playbackLifetime.stop()
         dispatch(.loadStarted(preservedAudioInfo: engine.currentAudioInfo, phase: initialPhase))
 
-        runTransition(generation: generation) { [weak self] in
-            guard let self else { return }
-            try await self.performLoad(
-                source: source,
-                importerDismissalDelay: importerDismissalDelay,
-                autoplayOnSuccess: autoplayOnSuccess,
-                generation: generation
-            )
+        let start = playbackStartOperation(generation: generation)
+        runTransition(generation: generation) { [weak self, trackPreparer, fetchHardwareInfo] in
+            if importerDismissalDelay > .zero {
+                try await Task.sleep(for: importerDismissalDelay)
+                try Task.checkCancellation()
+            }
+
+            let playlist = try await trackPreparer.resolvePlaylist(for: source)
+            guard self?.isCurrentTransition(generation) == true else { return }
+            if source.requiresFolderScan {
+                self?.dispatch(.loadPhaseUpdated(.loadingTrack))
+            }
+
+            let data = try await trackPreparer.loadAudioData(from: playlist.currentTrackURL)
+            try Task.checkCancellation()
+            let hardware = await fetchHardwareInfo()
+            guard self?.isCurrentTransition(generation) == true,
+                  let info = try self?.commitLoad(playlist, audioData: data, hardwareInfo: hardware) else { return }
+
+            if autoplayOnSuccess {
+                self?.dispatch(.playbackStarting)
+                try await start(info)
+            }
         }
     }
 
@@ -199,29 +214,11 @@ final class PlaybackController {
             || activeTransitionAutoplays
     }
 
-    private func performLoad(
-        source: TrackLoadSource,
-        importerDismissalDelay: Duration,
-        autoplayOnSuccess: Bool,
-        generation: UInt64
-    ) async throws {
-        if importerDismissalDelay > .zero {
-            try await Task.sleep(for: importerDismissalDelay)
-            guard isCurrentTransition(generation) else { return }
-        }
-
-        let scopedPlaylist = try await trackPreparer.resolvePlaylist(for: source)
-        guard isCurrentTransition(generation) else { return }
-
-        if source.requiresFolderScan {
-            dispatch(.loadPhaseUpdated(.loadingTrack))
-        }
-
-        let audioData = try await trackPreparer.loadAudioData(from: scopedPlaylist.currentTrackURL)
-        let hardwareInfo = await fetchHardwareInfo()
-        guard isCurrentTransition(generation) else { return }
-
-        // Atomic synchronous commit on @MainActor (zero awaits):
+    private func commitLoad(
+        _ scopedPlaylist: ScopedPlaylist,
+        audioData: LoadedAudioData,
+        hardwareInfo: AudioDeviceInfo?
+    ) throws -> AudioInfo {
         let audioInfo = try engine.install(
             audioData: audioData,
             volume: stateStore.sessionState.volume
@@ -235,11 +232,7 @@ final class PlaybackController {
             )
         )
         titleLoader.loadIfNeeded(for: scopedPlaylist.playlist.tracks)
-
-        if autoplayOnSuccess {
-            dispatch(.playbackStarting)
-            try await performPlaybackStart(for: audioInfo, generation: generation)
-        }
+        return audioInfo
     }
 
     // MARK: - Playback Control
@@ -262,18 +255,24 @@ final class PlaybackController {
         let generation = beginTransition(autoplays: false)
         dispatch(.playbackStarting)
 
-        runTransition(generation: generation) { [weak self] in
-            guard let self else { return }
-            try await self.performPlaybackStart(for: audioInfo, generation: generation)
+        let start = playbackStartOperation(generation: generation)
+        runTransition(generation: generation) {
+            try await start(audioInfo)
         }
     }
 
-    private func performPlaybackStart(for audioInfo: AudioInfo, generation: UInt64) async throws {
-        try await engine.syncSampleRateIfNeeded(for: audioInfo)
-        let hardwareInfo = await fetchHardwareInfo()
-        guard isCurrentTransition(generation) else { return }
+    // Both autoplay and explicit Play can suspend. Capture their dependencies
+    // independently so releasing the owner can still cancel the transition.
+    private func playbackStartOperation(generation: UInt64) -> @MainActor (AudioInfo) async throws -> Void {
+        { [weak self, engine, fetchHardwareInfo] audioInfo in
+            try await engine.syncSampleRateIfNeeded(for: audioInfo)
+            let hardwareInfo = await fetchHardwareInfo()
+            guard self?.isCurrentTransition(generation) == true else { return }
+            try self?.commitPlaybackStart(hardwareInfo: hardwareInfo)
+        }
+    }
 
-        // Atomic synchronous commit on @MainActor (zero awaits):
+    private func commitPlaybackStart(hardwareInfo: AudioDeviceInfo?) throws {
         let isAtEnd = stateStore.isFinished
         try playbackLifetime.start(engine: engine) {
             let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
@@ -379,15 +378,14 @@ final class PlaybackController {
         operation: @escaping @MainActor () async throws -> Void
     ) {
         activeTransitionTask = Task { @MainActor [weak self] in
-            guard let self else { return }
             defer {
-                if self.transitionGeneration == generation {
+                if let self, self.transitionGeneration == generation {
                     self.activeTransitionTask = nil
                     self.activeTransitionAutoplays = false
                 }
             }
 
-            guard self.isCurrentTransition(generation) else { return }
+            guard self?.isCurrentTransition(generation) == true else { return }
 
             do {
                 try await operation()
@@ -395,10 +393,10 @@ final class PlaybackController {
                 // Cancellation means a newer transition or explicit cancel
                 // already updated session state synchronously.
             } catch let error as PlaybackError {
-                guard self.isCurrentTransition(generation) else { return }
+                guard let self, self.isCurrentTransition(generation) else { return }
                 self.dispatch(.failed(error))
             } catch {
-                guard self.isCurrentTransition(generation) else { return }
+                guard let self, self.isCurrentTransition(generation) else { return }
                 self.dispatch(.failed(.loadFailed(error.localizedDescription)))
             }
         }
