@@ -40,6 +40,16 @@ Review snapshots preserve the original findings. Track current work in GitHub Is
 - Releases are created from `main` with `release-please` plus the GitHub release jobs; do not create release tags manually.
 - For review expectations, see `docs/REVIEW-GUIDELINES.md`.
 
+## Recovering a blocked release
+
+If the release SHA is missing or differs from the tested commit, CI stops before signing or uploading. It also checks the actual tag checkout before installing signing credentials. Leave the release, tag and existing assets in place while investigating.
+
+1. Save the failed run URL, tested commit, reported release SHA and tag. Identify the merged release PR, its merge commit and the successful test job for that commit.
+2. Inspect the release author, creation time, target and assets with `gh release view "$tag" --json author,createdAt,targetCommitish,assets,url`. Resolve the actual remote commit with `git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}"`. For an annotated tag use the peeled `^{}` entry. The release target can name a branch.
+3. Compare both SHAs with the release PR and workflow history. Confirm who created the tag and release, whether another run owns them and whether anyone has downloaded or distributed the assets. If ownership is uncertain, leave everything intact and involve a maintainer.
+4. Correct the cause through a reviewed change. Prefer a new version through Release Please for a published or conflicting tag. Any cleanup requires separate maintainer approval after confirming ownership and preserving the evidence. Never move a published tag to make a check pass.
+5. Verify the new run tested the same commit that the tag resolves to and confirm signing, notarization and upload succeeded. A rerun that reports no new release skips signing.
+
 ## Style
 
 - Follow the existing Swift and SwiftUI patterns in the project.
