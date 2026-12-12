@@ -10,7 +10,7 @@ struct PlaylistBrowserView: View {
 
     let playlist: PlaylistBrowserPresentation
     let isPlaying: Bool
-    var heightReduction: CGFloat = 0
+    @State private var availableHeight: CGFloat = .infinity
     let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -34,6 +34,7 @@ struct PlaylistBrowserView: View {
                 }
             }
 
+            let height = Self.minimumHeight(trackCount: playlist.tracks.count, available: availableHeight)
             ScrollView {
                 LazyVStack(spacing: LayoutMetrics.trackSpacing) {
                     ForEach(playlist.tracks) { track in
@@ -42,7 +43,8 @@ struct PlaylistBrowserView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .frame(minHeight: max(LayoutMetrics.rowMinHeight, minimumHeight(trackCount: playlist.tracks.count) - heightReduction))
+            .frame(minHeight: height, idealHeight: height, maxHeight: max(height, availableHeight))
+            .background(PlaylistHeightReader { availableHeight = $0 })
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
         }
@@ -105,14 +107,15 @@ struct PlaylistBrowserView: View {
         }
     }
 
-    private func minimumHeight(trackCount: Int) -> CGFloat {
+    static func minimumHeight(trackCount: Int, available: CGFloat) -> CGFloat {
         let visibleTrackCount = min(
             max(trackCount, 1),
             LayoutMetrics.maxVisibleRowCount
         )
         let spacingCount = max(visibleTrackCount - 1, 0)
 
-        return CGFloat(visibleTrackCount) * LayoutMetrics.rowMinHeight
+        let preferred = CGFloat(visibleTrackCount) * LayoutMetrics.rowMinHeight
             + CGFloat(spacingCount) * LayoutMetrics.trackSpacing
+        return max(LayoutMetrics.rowMinHeight, min(preferred, available))
     }
 }
