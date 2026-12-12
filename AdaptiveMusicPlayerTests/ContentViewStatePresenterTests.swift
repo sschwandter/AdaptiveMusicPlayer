@@ -35,7 +35,8 @@ struct ContentViewStatePresenterTests {
             #expect(store.commandCapabilities.canPlayPreviousTrack == (index > 0))
             #expect(store.commandCapabilities.canPlayNextTrack == (index < 2))
             checkParity()
-            for action in [PlaybackAction.playbackStarting, .playbackStarted(audioInfo: info, hardwareInfo: nil),
+            for action in [PlaybackAction.playbackStarting,
+                           .playbackStarted(audioInfo: info, hardwareInfo: nil, position: 0),
                            .playbackPaused(info), .playbackFinished(info),
                            .loadStarted(preservedAudioInfo: info, phase: .loadingTrack)] {
                 store.dispatch(action)
