@@ -2,6 +2,7 @@ import Foundation
 
 public struct PlaybackPlaylist: Equatable, Sendable {
     public let tracks: [URL]
+    private let trackURLs: Set<URL>
     public private(set) var currentIndex: Int
 
     public init?(tracks: [URL], currentIndex: Int = 0) {
@@ -10,7 +11,12 @@ public struct PlaybackPlaylist: Equatable, Sendable {
         }
 
         self.tracks = tracks
+        self.trackURLs = Set(tracks)
         self.currentIndex = currentIndex
+    }
+
+    public func contains(_ url: URL) -> Bool {
+        trackURLs.contains(url)
     }
 
     public var currentTrackURL: URL {
@@ -38,7 +44,10 @@ public struct PlaybackPlaylist: Equatable, Sendable {
     }
 
     public func playlistByMovingToTrack(at index: Int) -> PlaybackPlaylist? {
-        PlaybackPlaylist(tracks: tracks, currentIndex: index)
+        guard tracks.indices.contains(index) else { return nil }
+        var moved = self
+        moved.currentIndex = index
+        return moved
     }
 
     public func playlistByMovingToNextTrack() -> PlaybackPlaylist? {

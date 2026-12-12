@@ -38,12 +38,18 @@ struct PlaybackSessionReducer {
         action: PlaybackAction
     ) -> PlaybackSessionState {
         var nextState = state
+        apply(action, to: &nextState)
+        return nextState
+    }
 
+    // Let the store mutate uniquely owned collections without retaining a
+    // second copy of the title dictionary during each insertion.
+    func apply(_ action: PlaybackAction, to nextState: inout PlaybackSessionState) {
         switch action {
         case .loadStarted(let preservedAudioInfo, let phase):
             nextState.playback = preservedPlaybackState(
                 preservedAudioInfo: preservedAudioInfo,
-                currentPlayback: state.playback
+                currentPlayback: nextState.playback
             )
             nextState.currentTime = 0
             nextState.isSeeking = false
@@ -55,7 +61,7 @@ struct PlaybackSessionReducer {
 
         case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo):
             nextState.activePlaylist = scopedPlaylist
-            nextState.pruneDisplayTitles(keeping: scopedPlaylist.playlist.tracks)
+            nextState.pruneDisplayTitles(keeping: scopedPlaylist.playlist)
             nextState.playback = .ready(audioInfo)
             nextState.activity = .idle
             nextState.lastError = nil
@@ -65,7 +71,7 @@ struct PlaybackSessionReducer {
             applyHardwareInfo(hardwareInfo, to: &nextState)
 
         case .trackDisplayTitleLoaded(let url, let title):
-            if nextState.activePlaylist?.playlist.tracks.contains(url) == true,
+            if nextState.activePlaylist?.playlist.contains(url) == true,
                nextState.displayTitlesByTrackURL[url] == nil {
                 nextState.displayTitlesByTrackURL[url] = title
             }
@@ -92,7 +98,7 @@ struct PlaybackSessionReducer {
         case .playbackStopped(let preservedAudioInfo):
             nextState.playback = preservedPlaybackState(
                 preservedAudioInfo: preservedAudioInfo,
-                currentPlayback: state.playback
+                currentPlayback: nextState.playback
             )
             nextState.currentTime = 0
             nextState.isSeeking = false
@@ -109,7 +115,7 @@ struct PlaybackSessionReducer {
             nextState.lastError = nil
 
         case .progressChanged(let currentTime):
-            if !state.isSeeking {
+            if !nextState.isSeeking {
                 nextState.currentTime = currentTime
             }
 
@@ -149,8 +155,6 @@ struct PlaybackSessionReducer {
             // updates stay suppressed indefinitely.
             nextState.isSeeking = false
         }
-
-        return nextState
     }
 
     private func applyHardwareInfo(

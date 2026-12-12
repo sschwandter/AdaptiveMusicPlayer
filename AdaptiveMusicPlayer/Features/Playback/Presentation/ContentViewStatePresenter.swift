@@ -8,9 +8,12 @@ struct ContentViewStatePresentationInput {
 
 @MainActor
 struct ContentViewStatePresenter {
-    func present(input: ContentViewStatePresentationInput) -> ContentViewState {
+    func present(
+        input: ContentViewStatePresentationInput,
+        cachedRows: [PlaylistTrackRow]? = nil
+    ) -> ContentViewState {
         let playlistTrackPosition = input.sessionState.activePlaylist?.positionDescription
-        let playlistTracks = playlistTracks(
+        let playlistTracks = cachedRows ?? playlistTracks(
             activePlaylist: input.sessionState.activePlaylist,
             displayTitlesByTrackURL: input.sessionState.displayTitlesByTrackURL
         )
