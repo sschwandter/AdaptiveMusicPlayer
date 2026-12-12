@@ -23,14 +23,14 @@ if [ -z "$RAW_TAG" ]; then
 fi
 
 RAW_TAG="${RAW_TAG#refs/tags/}"
-SEMANTIC_TAG="${RAW_TAG#v}"
+SEMANTIC_TAG="${RAW_TAG#AdaptiveMusicPlayer-}"
+SEMANTIC_TAG="${SEMANTIC_TAG#v}"
 
-NORMALIZED_VERSION="$(printf '%s' "$SEMANTIC_TAG" | sed -E 's/^([0-9]+(\.[0-9]+){0,2}).*/\1/')"
-
-if ! printf '%s' "$NORMALIZED_VERSION" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}$'; then
-  NORMALIZED_VERSION="$(
-    /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST_PATH" 2>/dev/null || printf '1.0'
-  )"
+# Development builds may have a git describe distance and dirty suffix.
+# Leave Xcode's version fields intact for untagged hashes or unrelated tags.
+NORMALIZED_VERSION="$(printf '%s' "$SEMANTIC_TAG" | sed -E 's/-dirty$//; s/-[0-9]+-g[0-9a-f]+$//')"
+if ! printf '%s' "$NORMALIZED_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  exit 0
 fi
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $NORMALIZED_VERSION" "$PLIST_PATH" 2>/dev/null \

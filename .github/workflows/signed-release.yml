@@ -52,6 +52,9 @@ jobs:
           CODE_SIGN_IDENTITY: Developer ID Application
         run: bash tools/ci/export_signed_app.sh
 
+      - name: Verify exported app version against release tag
+        run: bash tools/ci/verify_bundle_version.sh "$RELEASE_TAG" "$EXPORT_PATH/$APP_NAME.app/Contents/Info.plist"
+
       - name: Package signed app
         run: bash tools/ci/package_app.sh "$EXPORT_PATH/$APP_NAME.app" "$RELEASE_ZIP"
 
