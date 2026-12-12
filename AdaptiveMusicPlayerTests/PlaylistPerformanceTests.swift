@@ -21,13 +21,34 @@ struct PlaylistPerformanceTests {
             store.dispatch(.trackCommitted(playlist: selection, url: url, audioInfo: info, hardwareInfo: nil))
         }
         commit(first, title: "First")
-        #expect(rows().last?.title == "second.wav")
+        let snapshot = rows()
+        #expect(snapshot.last?.title == "second.wav")
         store.dispatch(.trackDisplayTitleLoaded(url: urls[1], title: "Preview"))
         #expect(rows().last?.title == "Preview")
+        #expect(snapshot.last?.title == "second.wav")
+        store.dispatch(.trackDisplayTitleLoaded(url: urls[1], title: "Stale"))
+        store.dispatch(.trackDisplayTitleLoaded(url: urls[0], title: "Stale"))
+        #expect(rows().map(\.title) == ["First", "Preview"])
         commit(second, title: "Second")
         #expect(rows().last?.isCurrent == true)
         #expect(rows().last?.title == "Second")
         #expect(rows().first?.isCurrent == false)
+    }
+
+    @Test("Repeated URLs update every matching row")
+    func duplicateRows() throws {
+        let first = URL(fileURLWithPath: "/tmp/first.wav")
+        let repeated = URL(fileURLWithPath: "/tmp/repeated.wav")
+        let store = PlaybackStateStore()
+        let list = try #require(ScopedPlaylist.folderPlaylist(tracks: [first, repeated, repeated], folderAccesses: []))
+        let info = AudioInfo(fileName: "first.wav", displayTitle: "First", duration: 1, sampleRate: 44_100)
+        store.dispatch(.trackCommitted(playlist: list, url: first, audioInfo: info, hardwareInfo: nil))
+        let banner = store.sampleRatePresentation(isAttemptingPlaybackStart: false).banner
+        let initial = store.contentViewState(sampleRateBanner: banner)
+        store.dispatch(.trackDisplayTitleLoaded(url: repeated, title: "New"))
+        let updated = store.contentViewState(sampleRateBanner: banner)
+        #expect(initial.playlist.tracks.last?.title == "repeated.wav")
+        #expect(updated.playlist.tracks.map(\.title) == ["First", "New", "New"])
     }
 
     @Test("Measure title updates and ten playlist projections")

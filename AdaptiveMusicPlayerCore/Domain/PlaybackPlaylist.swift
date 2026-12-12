@@ -2,7 +2,7 @@ import Foundation
 
 public struct PlaybackPlaylist: Equatable, Sendable {
     public let tracks: [URL]
-    private let trackURLs: Set<URL>
+    private let indexByURL: [URL: Int]
     public private(set) var currentIndex: Int
 
     public init?(tracks: [URL], currentIndex: Int = 0) {
@@ -11,12 +11,18 @@ public struct PlaybackPlaylist: Equatable, Sendable {
         }
 
         self.tracks = tracks
-        self.trackURLs = Set(tracks)
+        self.indexByURL = Dictionary(zip(tracks, tracks.indices), uniquingKeysWith: { first, _ in first })
         self.currentIndex = currentIndex
     }
 
     public func contains(_ url: URL) -> Bool {
-        trackURLs.contains(url)
+        indexByURL[url] != nil
+    }
+
+    /// Only single-row updates are safe when each URL appears exactly once.
+    public func uniqueTrackIndex(for url: URL) -> Int? {
+        guard indexByURL.count == tracks.count else { return nil }
+        return indexByURL[url]
     }
 
     public var currentTrackURL: URL {

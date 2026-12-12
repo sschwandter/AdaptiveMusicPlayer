@@ -76,13 +76,22 @@ final class PlaybackStateStore {
     var currentAudioInfo: AudioInfo? { sessionState.currentAudioInfo }
 
     func dispatch(_ action: PlaybackAction) {
-        switch action {
-        case .trackCommitted, .trackDisplayTitleLoaded:
-            cachedRows = nil
-        default:
-            break
-        }
+        if case .trackCommitted = action { cachedRows = nil }
         reducer.apply(action, to: &sessionState)
+
+        // Use the accepted title so stale metadata cannot replace a committed
+        // title. Array copy-on-write preserves rows already handed to SwiftUI.
+        if case .trackDisplayTitleLoaded(let url, _) = action, cachedRows != nil,
+           let title = sessionState.displayTitlesByTrackURL[url] {
+            if let index = activePlaylist?.playlist.uniqueTrackIndex(for: url) {
+                if cachedRows?[index].displayTitle != title {
+                    cachedRows?[index].displayTitle = title
+                }
+            } else {
+                // A URL may appear in multiple rows in a custom playlist.
+                cachedRows = nil
+            }
+        }
 
         let nextCapabilities = PlaybackCommandCapabilities(sessionState: sessionState)
         if nextCapabilities != commandCapabilities {
