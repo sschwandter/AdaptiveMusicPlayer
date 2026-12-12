@@ -81,7 +81,7 @@ struct SampleRatePresenter {
     private func supportedHardwareSampleRatesDescription(for input: SampleRatePresentationInput) -> String {
         guard !input.supportedHardwareSampleRates.isEmpty else { return "Unavailable" }
         return input.supportedHardwareSampleRates
-            .map(Self.formatSampleRate)
+            .map { Self.formatSampleRate($0, comparedWith: input.fileSampleRate) }
             .joined(separator: ", ")
     }
 
@@ -174,8 +174,8 @@ struct SampleRatePresenter {
     }
 
     private func sampleRateRouteDescription(for input: SampleRatePresentationInput) -> String {
-        let fileRate = input.fileSampleRate > 0 ? Self.formatSampleRate(input.fileSampleRate) : "—"
-        let hardwareRate = input.hardwareSampleRate > 0 ? Self.formatSampleRate(input.hardwareSampleRate) : "—"
+        let fileRate = Self.formatSampleRate(input.fileSampleRate, comparedWith: input.hardwareSampleRate)
+        let hardwareRate = Self.formatSampleRate(input.hardwareSampleRate, comparedWith: input.fileSampleRate)
         return "\(fileRate) -> \(hardwareRate)"
     }
 
@@ -194,12 +194,12 @@ struct SampleRatePresenter {
         }
 
         if !hasMismatch {
-            return "Matched on \(hardwareDeviceDisplayName). Playback is running at the file's native rate."
+            return "The sample rate on \(hardwareDeviceDisplayName) matches the file's native rate."
         }
 
+        let file = Self.formatSampleRate(input.fileSampleRate, comparedWith: input.hardwareSampleRate)
+        let current = Self.formatSampleRate(input.hardwareSampleRate, comparedWith: input.fileSampleRate)
         if support == .unknown {
-            let current = Self.formatSampleRate(input.hardwareSampleRate)
-            let file = Self.formatSampleRate(input.fileSampleRate)
             let detail = "The file is at \(file) and \(hardwareDeviceDisplayName) is at \(current). Supported rates are unavailable."
             return input.isPlaying && !input.isAttemptingPlaybackStart
                 ? "\(detail) Playback is being resampled."
@@ -208,10 +208,10 @@ struct SampleRatePresenter {
 
         if support == .unsupported {
             let supportedRatesDescription = supportedHardwareSampleRatesDescription(for: input)
-            return "\(hardwareDeviceDisplayName) does not advertise support for \(Self.formatSampleRate(input.fileSampleRate)). Supported rates: \(supportedRatesDescription)."
+            return "\(hardwareDeviceDisplayName) does not advertise support for \(file). Supported rates: \(supportedRatesDescription)."
         }
 
-        let mismatch = "\(hardwareDeviceDisplayName) supports \(Self.formatSampleRate(input.fileSampleRate)), but the hardware is still at \(Self.formatSampleRate(input.hardwareSampleRate))."
+        let mismatch = "\(hardwareDeviceDisplayName) supports \(file), but the hardware is still at \(current)."
         if input.isPlaying && !input.isAttemptingPlaybackStart {
             return "\(mismatch) Playback is being resampled."
         }
@@ -230,6 +230,15 @@ struct SampleRatePresenter {
         guard !input.supportedHardwareSampleRates.isEmpty else { return .unknown }
         return Self.sampleRate(input.fileSampleRate, isWithin: input.supportedHardwareSampleRates)
             ? .supported : .unsupported
+    }
+
+    private static func formatSampleRate(_ rate: Double, comparedWith other: Double) -> String {
+        let compact = formatSampleRate(rate)
+        guard !SampleRateSupport.matches(rate, other), compact == formatSampleRate(other) else {
+            return compact
+        }
+        // A mismatch exceeds 1 Hz, so whole Hz distinguish even the closest pair.
+        return String(format: "%.0f Hz", rate)
     }
 
     static func formatSampleRate(_ sampleRate: Double) -> String {
