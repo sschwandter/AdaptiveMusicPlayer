@@ -37,6 +37,9 @@ public final class AudioPlaybackEngine {
     /// Metadata for the currently installed `AVAudioPlayer`, if any.
     public var currentAudioInfo: AudioInfo? { installedAudioInfo }
 
+    /// Live position for synchronous transport commits between progress ticks.
+    public var currentTime: TimeInterval { player?.currentTime ?? 0 }
+
     // MARK: - Dependencies
 
     private let sampleRateManager: SampleRateManaging

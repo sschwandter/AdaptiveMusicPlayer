@@ -277,7 +277,7 @@ final class PlaybackController {
         let isAtEnd = stateStore.isFinished
         try playbackLifetime.start(engine: engine) {
             let playingAudioInfo = try engine.startPlaying(isAtEnd: isAtEnd)
-            dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo))
+            dispatch(.playbackStarted(audioInfo: playingAudioInfo, hardwareInfo: hardwareInfo, position: engine.currentTime))
         } onEvent: { [weak self] event in
             self?.handleProgressEvent(event)
         }

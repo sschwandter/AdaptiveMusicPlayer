@@ -618,6 +618,40 @@ struct PlaybackControllerTransitionTests {
         #expect(player.contentViewState.isPlaying)
     }
 
+    @Test("Immediate transport after replay uses the rewound playhead")
+    func replayBeforeFirstProgressTick() async throws {
+        let url = URL(fileURLWithPath: "/tmp/replay.wav")
+        let tracker = RecordingPlaybackProgressTracker()
+        let players = RecordingPlayerFactory()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: RoutingStubTrackLoader(
+                dataByURL: [url: Self.loadedData(for: url, duration: 180)]
+            )),
+            progressTracker: tracker,
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFile(url: url, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        let player = try #require(players.latestPlayer)
+
+        for action in [PlaybackCommand.skipBackward, .skipForward, .togglePlayPause] {
+            player.currentTime = 180
+            tracker.streamContinuation?.yield(.finished)
+            try await waitUntil { store.isFinished }
+            controller.send(.togglePlayPause)
+            await controller.waitForCurrentActivity()
+            #expect(store.currentTime == 0)
+            controller.send(action)
+            let expected: Double = if case .skipForward = action { 10 } else { 0 }
+            #expect(store.currentTime == expected)
+            #expect(player.currentTime == expected)
+        }
+        #expect(!store.isPlaying)
+    }
+
     @Test("Seeking backward from finished state resumes from the seeked position on play")
     func seekingFromFinishedResumesFromSeekedPosition() async throws {
         let trackURL = URL(fileURLWithPath: "/tmp/finished-seek.wav")
@@ -664,6 +698,7 @@ struct PlaybackControllerTransitionTests {
 
         #expect(stateStore.isPlaying)
         #expect(players.lastPlayStartTime == 4)
+        #expect(stateStore.currentTime == 4)
     }
 
     @Test("Playback failure event stops lifetime tasks, exits playing, and surfaces an error")
@@ -866,14 +901,14 @@ struct PlaybackControllerTransitionTests {
         supportedSampleRates: [44_100]
     )
 
-    private static func loadedData(for url: URL) -> LoadedAudioData {
+    private static func loadedData(for url: URL, duration: Double = 1) -> LoadedAudioData {
         LoadedAudioData(
             data: WaveData.make(),
             fileName: url.lastPathComponent,
             fileExtension: "wav",
             displayTitle: url.lastPathComponent,
             sampleRate: 44_100,
-            duration: 1
+            duration: duration
         )
     }
 }

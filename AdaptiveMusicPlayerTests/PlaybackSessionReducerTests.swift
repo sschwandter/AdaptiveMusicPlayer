@@ -160,7 +160,7 @@ struct PlaybackSessionReducerTests {
         )
         let playingState = reducer.reduce(
             state: startingState,
-            action: .playbackStarted(audioInfo: audioInfo, hardwareInfo: deviceInfo)
+            action: .playbackStarted(audioInfo: audioInfo, hardwareInfo: deviceInfo, position: 2)
         )
         let progressState = reducer.reduce(
             state: playingState,
@@ -185,6 +185,7 @@ struct PlaybackSessionReducerTests {
         #expect(cancelledStartState.activity == .idle)
         #expect(!cancelledStartState.isPlaying)
         #expect(playingState.isPlaying)
+        #expect(playingState.currentTime == 2)
         #expect(playingState.activity == .idle)
         #expect(progressState.currentTime == 4)
         #expect(!pausedState.isPlaying)
