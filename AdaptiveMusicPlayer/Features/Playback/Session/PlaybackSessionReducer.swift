@@ -27,6 +27,7 @@ enum PlaybackAction {
     case seekStarted
     case seekFinished(Double)
     case hardwareInfoChanged(AudioDeviceInfo?)
+    case fileSelectionFailed(String)
     case failed(PlaybackError)
     case commandIgnored(PlaybackError)
 }
@@ -50,7 +51,6 @@ struct PlaybackSessionReducer {
             applyLoadingPhase(phase, to: &nextState)
 
         case .loadPhaseUpdated(let phase):
-            nextState.lastError = nil
             applyLoadingPhase(phase, to: &nextState)
 
         case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo):
@@ -130,6 +130,11 @@ struct PlaybackSessionReducer {
 
         case .hardwareInfoChanged(let deviceInfo):
             applyHardwareInfo(deviceInfo, to: &nextState)
+
+        case .fileSelectionFailed(let message):
+            // A picker can fail independently of an active scan, load or
+            // startup. Only the transition itself can end its activity.
+            nextState.lastError = .loadFailed(message)
 
         case .failed(let error):
             nextState.activity = .idle

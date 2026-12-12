@@ -9,6 +9,84 @@ import os
 @Suite("PlaybackController Transition & Ownership Tests", .serialized)
 @MainActor
 struct PlaybackControllerTransitionTests {
+    @Test("Picker errors preserve the scan and loading activity until completion or Stop",
+          arguments: [false, true])
+    func pickerErrorDuringLoad(stop: Bool) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let track = folder.appending(path: "track.wav")
+        let gate = HardwareFetchGate()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: StubAudioPlayer.make),
+            trackPreparer: TrackPreparationService(
+                folderScanner: DelayedFolderScanner(delay: 0, tracks: [track]),
+                trackLoader: StubTrackLoader(sampleRate: 44_100)
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { await gate.fetch() }
+        )
+        gate.armNextCall()
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        controller.send(.reportFileSelectionError("Picker failed"))
+        #expect(store.sessionState.activity == .scanningFolder)
+        #expect(store.lastError == .loadFailed("Picker failed"))
+
+        try await waitUntil { gate.blockedCallCount == 1 }
+        #expect(store.sessionState.activity == .loadingTrack)
+        #expect(store.lastError == .loadFailed("Picker failed"))
+        if stop { controller.send(.stop) }
+        gate.release()
+        await controller.waitForCurrentActivity()
+        #expect(!store.isLoading)
+        #expect(!store.hasError)
+        #expect(store.isPlaying == !stop)
+        #expect(store.currentTrackURL == (stop ? nil : track))
+    }
+
+    @Test("A picker error preserves the pending startup and its cancellation action")
+    func pickerErrorDuringStartup() async throws {
+        let gate = HardwareFetchGate()
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100)),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { await gate.fetch() }
+        )
+        controller.send(.loadFile(url: URL(fileURLWithPath: "/tmp/first.wav"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        controller.send(.stop)
+        gate.armNextCall()
+        controller.send(.togglePlayPause)
+        try await waitUntil { gate.blockedCallCount == 1 }
+        controller.send(.reportFileSelectionError("Picker failed"))
+        #expect(store.isStartingPlayback)
+        #expect(store.lastError == .loadFailed("Picker failed"))
+        controller.send(.togglePlayPause)
+        gate.release()
+        await controller.waitForCurrentActivity()
+        #expect(!store.isStartingPlayback)
+        #expect(!store.isPlaying)
+        #expect(players.playCount == 1)
+    }
+
+    @Test("An idle picker error is visible without starting a transition")
+    func idlePickerError() {
+        let player = AudioPlayer(
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider()
+        )
+        player.send(.reportFileSelectionError("Permission denied"))
+        #expect(player.contentViewState.sampleRateBanner.style == .error)
+        #expect(player.contentViewState.sampleRateBanner.helpText.contains("Permission denied"))
+        #expect(!player.contentViewState.isLoading)
+        #expect(!player.commandCapabilities.canTogglePlayPause)
+    }
+
     @Test("A load replaced during hardware fetch publishes no stale status and starts no stale playback")
     func replacedLoadDoesNotPublishStaleReadyStatusOrAutoplay() async throws {
         let folderURL = try TemporaryFolder.make()
