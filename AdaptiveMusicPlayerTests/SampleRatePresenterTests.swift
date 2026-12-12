@@ -81,6 +81,39 @@ struct SampleRatePresenterTests {
         #expect(output.banner.style == .switching)
     }
 
+    @Test("Missing capabilities preserve measured rates without claiming device support")
+    func unknownSupport() {
+        func present(playing: Bool, starting: Bool, rate: Double = 48_000) -> SampleRatePresentationOutput {
+            presenter.build(from: SampleRatePresentationInput(
+                fileSampleRate: 96_000,
+                hardwareSampleRate: rate,
+                hardwareDeviceName: "Test DAC",
+                supportedHardwareSampleRates: [],
+                isPlaying: playing,
+                isAttemptingPlaybackStart: starting
+            ))
+        }
+
+        let starting = present(playing: false, starting: true)
+        let playing = present(playing: true, starting: false)
+        let paused = present(playing: false, starting: false)
+        let matched = present(playing: true, starting: false, rate: 96_000)
+
+        for output in [starting, playing] {
+            #expect(output.banner.detail == "96 kHz -> 48 kHz")
+            #expect(output.banner.helpText == output.statusDetail)
+            #expect(output.statusDetail.contains("Supported rates are unavailable"))
+            #expect(!output.statusDetail.contains("supports"))
+        }
+        #expect(starting.banner.title == "Rate Mismatch")
+        #expect(playing.banner.title == "Resampling")
+        #expect(playing.banner.style == .resampling)
+        #expect(paused.banner.title == "Ready")
+        #expect(paused.banner.style == .idle)
+        #expect(matched.banner.style == .matched)
+        #expect(!matched.hasMismatch)
+    }
+
     @Test("Unsupported mismatch lists supported rates in status detail")
     func unsupportedMismatch() {
         let output = presenter.build(
