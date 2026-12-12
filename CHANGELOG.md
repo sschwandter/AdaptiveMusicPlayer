@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.1](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.0...AdaptiveMusicPlayer-v0.9.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* attach the playback delegate before starting audio ([f1fb768](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/f1fb7686b806184a6ae78c410cec4ce0f9bf8202))
+* attach the playback delegate before starting audio ([98b206c](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/98b206c327682086ca87342e7daa8a4c0b3e0c98))
+* derive and verify app versions from release tags ([4eeac3c](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/4eeac3ce81df5abf34aeb73a710a42eb2329d3fb))
+* derive and verify app versions from release tags ([c5eebfa](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/c5eebfa9a007b863ee61043dee08ad70a026234a))
+* distinguish unknown device capabilities from unsupported rates ([389feb8](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/389feb8cbef350a09442771c1f3dddc489d24b75))
+* distinguish unknown device capabilities from unsupported rates ([a0d55c8](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a0d55c8fc8a0cb0db56ddf41acffee307df2a94c))
+* ignore queued events after playback cancellation ([640af18](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/640af188427a0aade8c52fb42deea99f6a6da38b))
+* ignore queued events after playback cancellation ([a72a092](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/a72a092b850d8114512ac6c1ab4a096c864c5f3e))
+* preserve active transitions on file picker errors ([0454b4e](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/0454b4e3d70013f65dc7f2e11718b9a4c5ab41fc))
+* preserve active transitions on file picker errors ([eaefa1a](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/eaefa1ad73368f39a0b0acb35cd735be0625dd7e))
+
 ## [0.9.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.8.0...AdaptiveMusicPlayer-v0.9.0) (2026-11-28)
 
 
