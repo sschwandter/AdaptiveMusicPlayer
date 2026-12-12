@@ -9,6 +9,7 @@ struct PlaybackControllerLifecycleTests {
     @Test("controller deallocates while playback is active")
     func controllerDeallocatesDuringActivePlayback() async throws {
         weak var weakController: PlaybackController?
+        let tracker = RecordingPlaybackProgressTracker()
 
         // Scope the controller in a helper so releasing the last strong
         // reference happens mid-playback, like a window closing during a track.
@@ -24,7 +25,7 @@ struct PlaybackControllerLifecycleTests {
                 trackPreparer: TrackPreparationService(
                     trackLoader: StubTrackLoader(sampleRate: 44_100)
                 ),
-                progressTracker: RecordingPlaybackProgressTracker(),
+                progressTracker: tracker,
                 fetchHardwareInfo: { nil }
             )
             weakController = controller
@@ -36,11 +37,43 @@ struct PlaybackControllerLifecycleTests {
             await controller.waitForCurrentActivity()
 
             #expect(stateStore.isPlaying)
+            #expect(tracker.trackedPlayer != nil)
         }
 
         await runPlaybackAndReleaseController()
 
         #expect(weakController == nil)
+        #expect(tracker.trackedPlayer == nil)
+        #expect(tracker.streamContinuation == nil)
+    }
+
+    @Test("Releasing playback during a hardware poll cancels it and discards its late result")
+    func releaseDuringHardwareRead() async throws {
+        let store = PlaybackStateStore()
+        let engine = AudioPlaybackEngine(
+            sampleRateManager: StubSampleRateManager(),
+            makePlayer: StubAudioPlayer.make
+        )
+        var pending: CheckedContinuation<Void, Never>?
+        var cancelled = false
+        var lifetime: PlaybackLifetime? = PlaybackLifetime(
+            progressTracker: RecordingPlaybackProgressTracker(),
+            stateStore: store,
+            fetchHardwareInfo: {
+                await withCheckedContinuation { pending = $0 }
+                cancelled = Task.isCancelled
+                return AudioDeviceInfo(name: "Stale", currentSampleRate: 44_100, supportedSampleRates: [44_100])
+            },
+            hardwareRefreshInterval: .milliseconds(1)
+        )
+        weak let owner = lifetime
+        lifetime?.start(engine: engine, startPlaying: {}, onEvent: { _ in })
+        try await waitUntil { pending != nil }
+        lifetime = nil
+        #expect(owner == nil)
+        pending?.resume()
+        try await waitUntil { cancelled }
+        #expect(store.hardwareDeviceName != "Stale")
     }
 
     @Test("controller deallocates while background playlist title loading is in flight")

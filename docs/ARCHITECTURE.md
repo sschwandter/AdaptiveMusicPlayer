@@ -14,7 +14,9 @@ AdaptiveMusicPlayerApp (single Window + AppDelegate + app-scoped AudioPlayer)
                                                           └── PlaybackController (orchestrator + Finder reveal callback)
                                                                 ├── TrackPreparationService (off-main I/O & playlist resolution)
                                                                 ├── AudioPlaybackEngine (@MainActor AVAudioPlayer + Core Audio rate sync)
-                                                                └── PlaybackProgressTracker (AsyncStream<ProgressEvent>)
+                                                                ├── PlaylistTitleLoader (committed playlist metadata)
+                                                                └── PlaybackLifetime (hardware polling and progress)
+                                                                      └── PlaybackProgressTracker (AsyncStream<ProgressEvent>)
 ```
 
 ## Targets & Layout
@@ -32,7 +34,9 @@ Sandboxed macOS app (`ENABLE_APP_SANDBOX = YES`, read-only user-selected files) 
   - `FinderItemRevealer.swift`: `NSWorkspace` integration for revealing the current track in Finder.
 - **`Features/Playback/Session/`** *(no SwiftUI)* — state and orchestration:
   - `AudioPlayer.swift`: `@Observable` SwiftUI facade exposing `contentViewState`, `commandCapabilities`, writable `volume` (setter sends `.setVolume`), and `send(_:)` (forwarding every `PlaybackCommand` directly to `PlaybackController`). Wires up `AudioHardwareMonitor` and injects `FinderItemRevealer` into `PlaybackController`.
-  - `PlaybackController.swift`: Orchestrates loading, playlist navigation, playback control, sample-rate startup, Finder reveal, and active-playback lifetime tasks.
+  - `PlaybackController.swift`: Orchestrates loading, playlist navigation, playback control, sample-rate startup, Finder reveal and autoplay decisions.
+  - `PlaylistTitleLoader.swift` owns the title stream, cancellation and generation checks for the committed track list.
+  - `PlaybackLifetime.swift` registers the progress delegate, consumes playback events and polls the output device. It tears down both tasks and the delegate together.
   - `PlaybackPolicy.swift`: Single home for autoplay rules (`openFile`, `openFolder`, `dropItems`, `navigatePlaylist`, `trackFinished` always autoplay; `selectPlaylistTrack` autoplays only when playback intent is active).
   - `AudioHardwareMonitor.swift`: Subscribes to Core Audio change notifications for the app's lifetime with `refreshGeneration` latest-wins ordering, and exposes `fetchHardwareInfo()` for session transitions and periodic refreshes.
   - `PlaybackCommand.swift`: Command enum sent by views and menu commands through `AudioPlayer.send(_:)` into `PlaybackController`.
@@ -80,17 +84,17 @@ UI-free, AppKit-free playback framework (nonisolated by default; specific types 
    - For playback start: `engine.syncSampleRateIfNeeded(for:)` switches and settles the hardware rate via `CoreAudioSampleRateManager` (swallowing hardware refusals so playback still starts resampled, while propagating `CancellationError`), followed by `fetchHardwareInfo()`.
 3. **Generation-checked synchronous commit on `@MainActor` (zero `await`s):**
    - Guard `isCurrentTransition(generation)` (`generation == transitionGeneration && !Task.isCancelled`).
-   - Load commit: `engine.install(audioData:volume:)` + `.trackCommitted`, followed by starting background playlist title loading (`playlistTitleLoadingTask`) when the committed playlist tracks changed and have unresolved titles (streaming `.trackDisplayTitleLoaded` updates with generation + active-playlist guards; cancelled when replaced or on `deinit`). If `PlaybackPolicy.shouldAutoplay(...)` is true, the same transition then dispatches `.playbackStarting` and runs playback startup (a second prepare -> commit step).
-   - Start commit: register the progress delegate synchronously with `Task.immediate` before `engine.startPlaying(isAtEnd:)`. On success, dispatch `.playbackStarted` and consume the buffered stream. On failure, detach the delegate and finish the stream.
+   - The controller calls `engine.install(audioData:volume:)` and dispatches `.trackCommitted`. It passes the committed tracks to `PlaylistTitleLoader`, which requests missing titles and dispatches `.trackDisplayTitleLoaded` for current results. Navigation within the same list and failed replacements preserve the read. A different committed list or loader deallocation cancels it. When autoplay applies, the same transition dispatches `.playbackStarting` and runs playback startup.
+   - `PlaybackLifetime.start` registers the progress delegate synchronously with `Task.immediate` before invoking the controller's startup closure. The controller calls `engine.startPlaying(isAtEnd:)` and dispatches `.playbackStarted` before buffered events are consumed. If startup throws, the lifetime detaches the delegate and finishes the stream.
 
 **Failure & cancellation preservation:** Because `AVAudioPlayer` replacement and `activePlaylist` updates happen only at commit time, a cancelled or failed load leaves the previously installed track (stopped at `0:00`) and playlist intact without rollback logic (if no track was loaded yet, an error transitions `playback` to `.unavailable`). If autoplay startup fails or is cancelled *after* track commit, the newly committed track remains installed.
 
 ## Playback Lifetime Tasks & Hardware Updates
 
-While `.playing`, `PlaybackController` runs two tasks torn down on pause, stop, finish, playback failure, load start, or `deinit`:
+While `.playing`, `PlaybackLifetime` owns two tasks. The controller calls `stop()` on this owner when playback pauses, stops, finishes, fails or gives way to a load. Deallocation performs the same cleanup.
 
-- `progressTrackingTask`: Consumes `PlaybackProgressTracker`'s `AsyncStream<ProgressEvent>` — 10 Hz `.progress` ticks, `.finished` (auto-advancing to the next playlist track or dispatching `.playbackFinished`), and `.failed` (stopping the engine and presenting `.playbackInterrupted`).
-- `hardwareRefreshTask`: Polls `fetchHardwareInfo()` every 5 s and dispatches `.hardwareInfoChanged`.
+- `progressTrackingTask` checks for cancellation after each event and calls back through a weak controller reference. The controller forwards 10 Hz progress updates to the reducer, handles failures and decides whether to advance on finish.
+- `hardwareRefreshTask` polls `fetchHardwareInfo()` every five seconds without retaining the controller or lifetime across a suspended read. It checks for cancellation before dispatching `.hardwareInfoChanged`.
 
 `AudioHardwareMonitor` orders observer, polling and transition reads together. An older response returns the newest completed snapshot, including a disconnect. A cancelled read cannot replace it.
 
