@@ -9,6 +9,66 @@ import os
 @MainActor
 struct AudioPlayerFolderLoadingTests {
 
+    @Test("Navigation reuses metadata but reopening the same URLs refreshes it",
+          arguments: [false, true])
+    func refreshOnReopen(drop: Bool) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let files = (1...3).map { folder.appending(path: "\($0).wav") }
+        for file in files { try TemporaryFolder.writeWaveFile(at: file) }
+        let reader = RevisionTitleReader()
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: StubAudioPlayer.make),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            trackLoader: StubTrackLoader(sampleRate: 44_100),
+            titleReader: reader
+        )
+        let open: PlaybackCommand = drop ? .loadDroppedItems(urls: files) : .loadFolder(url: folder, importerDismissalDelay: .zero)
+        func apply(_ command: PlaybackCommand) async {
+            player.send(command)
+            await player.waitForCurrentLoad()
+            await player.waitForPlaylistTitleLoading()
+        }
+        await apply(open)
+        #expect(player.contentViewState.playlist.tracks.last?.title == "Before")
+        await reader.update()
+        await apply(.navigatePlaylist(next: true))
+        #expect(player.contentViewState.playlist.tracks.last?.title == "Before")
+        #expect(await reader.reads == 2)
+        await apply(open)
+        #expect(player.contentViewState.playlist.tracks.last?.title == "After")
+        #expect(player.contentViewState.currentTrackTitle == "1.wav")
+        #expect(await reader.reads == 4)
+    }
+
+    @Test("An old title read cannot win after reopening the same folder")
+    func staleTitleOnReopen() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        for name in ["1.wav", "2.wav"] { try TemporaryFolder.writeWaveFile(at: folder.appending(path: name)) }
+        let reader = RevisionTitleReader(holdFirst: true)
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: StubAudioPlayer.make),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            trackLoader: StubTrackLoader(sampleRate: 44_100),
+            titleReader: reader
+        )
+        player.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        try await waitUntil { reader.pending.withLock { $0 != nil } }
+        await reader.update()
+        player.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        reader.pending.withLock { $0?.resume() }
+        await player.waitForPlaylistTitleLoading()
+        try await waitUntil { reader.cancelled.withLock { $0 } }
+        #expect(player.contentViewState.playlist.tracks.last?.title == "After")
+    }
+
     @Test("Imports start at the first readable track and retain the original playlist",
           arguments: [false, true], [1, 2])
     func damagedLeadingFiles(drop: Bool, damaged: Int) async throws {
@@ -399,6 +459,28 @@ struct AudioPlayerFolderLoadingTests {
         #expect(player.contentViewState.playlist.tracks.map(\.title)
             == ["Overture", "Second Movement", "Grand Finale"])
         player.send(.stop)
+    }
+}
+
+private actor RevisionTitleReader: AudioTitleReading {
+    private var title = "Before"
+    private(set) var reads = 0
+    private let holdFirst: Bool
+    nonisolated let pending = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+    nonisolated let cancelled = OSAllocatedUnfairLock(initialState: false)
+
+    init(holdFirst: Bool = false) { self.holdFirst = holdFirst }
+
+    func update() { title = "After" }
+
+    func readDisplayTitle(from url: URL, fallbackFileName: String) async -> String {
+        reads += 1
+        let result = title
+        if holdFirst && reads == 1 {
+            await withCheckedContinuation { continuation in pending.withLock { $0 = continuation } }
+            cancelled.withLock { $0 = Task.isCancelled }
+        }
+        return result
     }
 }
 

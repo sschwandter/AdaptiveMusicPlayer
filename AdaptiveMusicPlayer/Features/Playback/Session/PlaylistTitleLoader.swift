@@ -1,13 +1,12 @@
 import AdaptiveMusicPlayerCore
 import Foundation
 
-/// A title read survives navigation and failed loads. Only a different
-/// committed track list replaces the current stream.
+/// A successful import starts a fresh read even when the URLs are unchanged.
+/// Navigation and failed imports leave the current stream running.
 @MainActor
 final class PlaylistTitleLoader {
     private let stateStore: PlaybackStateStore
     private let trackPreparer: TrackPreparing
-    private var tracks: [URL] = []
     private var generation: UInt64 = 0
     private var task: Task<Void, Never>?
 
@@ -20,12 +19,10 @@ final class PlaylistTitleLoader {
         task?.cancel()
     }
 
-    func loadIfNeeded(for tracks: [URL]) {
-        guard tracks != self.tracks else { return }
+    func refresh(for tracks: [URL]) {
         generation &+= 1
         task?.cancel()
         task = nil
-        self.tracks = tracks
 
         let cachedTitles = stateStore.sessionState.displayTitlesByTrackURL
         let unresolved = tracks.filter { cachedTitles[$0] == nil }

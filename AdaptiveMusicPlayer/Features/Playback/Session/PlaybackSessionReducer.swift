@@ -13,7 +13,8 @@ enum PlaybackAction {
         playlist: ScopedPlaylist,
         url: URL,
         audioInfo: AudioInfo,
-        hardwareInfo: AudioDeviceInfo?
+        hardwareInfo: AudioDeviceInfo?,
+        replacingPlaylist: Bool = true
     )
     case trackDisplayTitleLoaded(url: URL, title: String)
     case playbackStarting
@@ -59,9 +60,11 @@ struct PlaybackSessionReducer {
         case .loadPhaseUpdated(let phase):
             applyLoadingPhase(phase, to: &nextState)
 
-        case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo):
+        case .trackCommitted(let scopedPlaylist, let url, let audioInfo, let hardwareInfo, let replacingPlaylist):
             nextState.activePlaylist = scopedPlaylist
-            nextState.pruneDisplayTitles(keeping: scopedPlaylist.playlist)
+            if replacingPlaylist {
+                nextState.displayTitlesByTrackURL.removeAll()
+            }
             nextState.playback = .ready(audioInfo)
             nextState.activity = .idle
             nextState.lastError = nil
