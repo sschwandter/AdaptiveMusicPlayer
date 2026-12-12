@@ -95,11 +95,4 @@ struct PlaybackSessionState {
     mutating func recordLoadedTrack(_ audioInfo: AudioInfo, for trackURL: URL) {
         displayTitlesByTrackURL[trackURL] = audioInfo.displayTitle
     }
-
-    /// Drops cached titles for tracks that are no longer part of the active
-    /// playlist, keeping the cache bounded to the current session.
-    mutating func pruneDisplayTitles(keeping playlist: PlaybackPlaylist) {
-        guard !displayTitlesByTrackURL.isEmpty else { return }
-        displayTitlesByTrackURL = displayTitlesByTrackURL.filter { playlist.contains($0.key) }
-    }
 }

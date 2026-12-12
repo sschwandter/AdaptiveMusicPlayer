@@ -206,7 +206,7 @@ final class PlaybackController {
                     try Task.checkCancellation()
                     let hardware = await fetchHardwareInfo()
                     guard let self, self.isCurrentTransition(generation) else { return }
-                    info = try self.commitLoad(candidate, audioData: data, hardwareInfo: hardware)
+                    info = try self.commitLoad(candidate, source: source, audioData: data, hardwareInfo: hardware)
                     break
                 } catch is CancellationError {
                     throw CancellationError()
@@ -235,6 +235,7 @@ final class PlaybackController {
 
     private func commitLoad(
         _ scopedPlaylist: ScopedPlaylist,
+        source: TrackLoadSource,
         audioData: LoadedAudioData,
         hardwareInfo: AudioDeviceInfo?
     ) throws -> AudioInfo {
@@ -242,15 +243,19 @@ final class PlaybackController {
             audioData: audioData,
             volume: stateStore.sessionState.volume
         )
+        let replacingPlaylist = if case .playlistTrack = source { false } else { true }
         dispatch(
             .trackCommitted(
                 playlist: scopedPlaylist,
                 url: scopedPlaylist.currentTrackURL,
                 audioInfo: audioInfo,
-                hardwareInfo: hardwareInfo
+                hardwareInfo: hardwareInfo,
+                replacingPlaylist: replacingPlaylist
             )
         )
-        titleLoader.loadIfNeeded(for: scopedPlaylist.playlist.tracks)
+        if replacingPlaylist {
+            titleLoader.refresh(for: scopedPlaylist.playlist.tracks)
+        }
         return audioInfo
     }
 
