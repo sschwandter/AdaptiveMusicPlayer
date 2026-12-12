@@ -16,6 +16,7 @@ Technical details: [Architecture notes](docs/ARCHITECTURE.md)
 - Playback progress, transport controls, and volume control
 - Playlist and folder playback support
 - Keyboard shortcuts for common playback actions
+- Stop (⌘.) cancels an active folder scan or file load. If a track was already loaded, it stays ready at the beginning.
 
 ## Requirements
 

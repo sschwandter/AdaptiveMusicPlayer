@@ -120,7 +120,7 @@ struct ContentViewStatePresenterTests {
         #expect(output.transport.canPlayNextTrack == false)
     }
 
-    @Test("Loading state disables transport and dims slider")
+    @Test("Loading keeps Stop available and dims the slider")
     func loadingState() {
         let audioInfo = AudioInfo(fileName: "track.wav", displayTitle: "Track", duration: 120, sampleRate: 44_100)
         let output = presenter.present(
@@ -140,6 +140,7 @@ struct ContentViewStatePresenterTests {
         )
 
         #expect(output.isLoading == true)
+        #expect(output.transport.canStop)
         #expect(output.sliderIsEnabled == false)
         #expect(output.sliderOpacity == 0.7)
         #expect(output.transport.canPlayPause == false)
