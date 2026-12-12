@@ -91,7 +91,9 @@ While `.playing`, `PlaybackController` runs two tasks torn down on pause, stop, 
 - `progressTrackingTask`: Consumes `PlaybackProgressTracker`'s `AsyncStream<ProgressEvent>` — 10 Hz `.progress` ticks, `.finished` (auto-advancing to the next playlist track or dispatching `.playbackFinished`), and `.failed` (stopping the engine and presenting `.playbackInterrupted`).
 - `hardwareRefreshTask`: Polls `fetchHardwareInfo()` every 5 s and dispatches `.hardwareInfoChanged`.
 
-Separately, `AudioHardwareMonitor` runs for the full lifetime of `AudioPlayer`, reacting to unsolicited Core Audio notifications and dispatching latest-wins `.hardwareInfoChanged` updates.
+`AudioHardwareMonitor` orders observer, polling and transition reads together. An older response returns the newest completed snapshot, including a disconnect. A cancelled read cannot replace it.
+
+Once Core Audio accepts a rate change, the manager owns its bounded settling task. A replacement waits for the pending write before checking for a match. If the default output changes during the switch, the manager retries once on the new device. See [hardware validation](reviews/hardware-ordering.md).
 
 ## Architectural Invariants
 
