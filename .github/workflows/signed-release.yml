@@ -31,7 +31,17 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+
+      - name: Verify the checked-out tag before installing credentials
+        env:
+          CI_SHA: ${{ github.sha }}
+        run: |
+          tag_sha=$(git rev-parse HEAD)
+          if [[ "$tag_sha" != "$CI_SHA" ]]; then
+            echo "Signing blocked for $RELEASE_TAG. Tag SHA $tag_sha, tested SHA $CI_SHA. See CONTRIBUTING.md." >&2
+            exit 1
+          fi
 
       - name: Install signing certificate
         env:

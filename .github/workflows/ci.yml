@@ -29,6 +29,9 @@ jobs:
       - name: Test bundle version handling
         run: bash tools/ci/test_bundle_version.sh
 
+      - name: Test release commit guard
+        run: bash tools/ci/test_release_commit.sh
+
       - name: Run unit tests
         run: |
           xcodebuild \
@@ -63,9 +66,8 @@ jobs:
       issues: write
       pull-requests: write
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
+      can_sign: ${{ steps.guard.outputs.can_sign }}
       tag_name: ${{ steps.release.outputs.tag_name }}
-      release_sha: ${{ steps.release.outputs.sha }}
     steps:
       - name: Create or update release PR only
         if: >-
@@ -96,23 +98,22 @@ jobs:
           manifest-file: .release-please-manifest.json
           skip-github-pull-request: true
 
-      - name: Refuse releases for a different commit
-        if: >-
-          ${{
-            steps.release.outputs.release_created == 'true' &&
-            steps.release.outputs.sha != github.sha
-          }}
+      - name: Check out the tested release guard
+        if: steps.release.outputs.release_created == 'true'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+
+      - name: Verify the release commit before signing
+        id: guard
+        if: steps.release.outputs.release_created == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
           TAG_NAME: ${{ steps.release.outputs.tag_name }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
           CI_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          echo "Release Please created $TAG_NAME for $RELEASE_SHA, but CI passed for $CI_SHA."
-          echo "Deleting the mismatched GitHub release and tag."
-          gh release delete "$TAG_NAME" --cleanup-tag --yes
-          exit 1
+        run: bash tools/ci/verify_release_commit.sh
 
   signed-release:
     needs: release-please
@@ -120,8 +121,7 @@ jobs:
       ${{
         github.event_name == 'push' &&
         github.ref == 'refs/heads/main' &&
-        needs.release-please.outputs.release_created == 'true' &&
-        needs.release-please.outputs.release_sha == github.sha
+        needs.release-please.outputs.can_sign == 'true'
       }}
     uses: ./.github/workflows/signed-release.yml
     with:
