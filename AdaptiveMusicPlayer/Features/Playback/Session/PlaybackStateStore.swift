@@ -44,6 +44,7 @@ final class PlaybackStateStore {
         sessionState: PlaybackSessionState()
     )
     private let reducer: PlaybackSessionReducer
+    @ObservationIgnored private var cachedRows: [PlaylistTrackRow]?
 
     init(reducer: PlaybackSessionReducer = PlaybackSessionReducer()) {
         self.reducer = reducer
@@ -70,10 +71,13 @@ final class PlaybackStateStore {
     var currentAudioInfo: AudioInfo? { sessionState.currentAudioInfo }
 
     func dispatch(_ action: PlaybackAction) {
-        sessionState = reducer.reduce(
-            state: sessionState,
-            action: action
-        )
+        switch action {
+        case .trackCommitted, .trackDisplayTitleLoaded:
+            cachedRows = nil
+        default:
+            break
+        }
+        reducer.apply(action, to: &sessionState)
 
         let nextCapabilities = PlaybackCommandCapabilities(sessionState: sessionState)
         if nextCapabilities != commandCapabilities {
@@ -101,11 +105,14 @@ final class PlaybackStateStore {
     func contentViewState(
         sampleRateBanner: SampleRateBannerPresentation
     ) -> ContentViewState {
-        ContentViewStatePresenter().present(
+        let viewState = ContentViewStatePresenter().present(
             input: ContentViewStatePresentationInput(
                 sessionState: sessionState,
                 sampleRateBanner: sampleRateBanner
-            )
+            ),
+            cachedRows: cachedRows
         )
+        cachedRows = viewState.playlist.tracks
+        return viewState
     }
 }
