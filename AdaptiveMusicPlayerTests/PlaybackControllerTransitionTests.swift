@@ -70,6 +70,35 @@ struct PlaybackControllerTransitionTests {
         #expect(players.playCount == (replacing ? 1 : 0))
     }
 
+    @Test("A replacement plays while a cancelled folder scan is still blocked")
+    func replaceBlockedScan() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let scan = HeldFolderScan()
+        let players = RecordingPlayerFactory()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(
+                folderScanner: scan, trackLoader: StubTrackLoader(sampleRate: 44_100)
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        try await waitUntil { scan.pending.withLock { $0 != nil } }
+        let original = Task.immediate { @MainActor in await controller.waitForCurrentActivity() }
+        let replacement = folder.appending(path: "new.wav")
+        controller.send(.loadFile(url: replacement, importerDismissalDelay: .zero))
+        try await waitUntil { store.isPlaying && store.currentTrackURL == replacement }
+        scan.pending.withLock { $0?.resume(returning: [folder.appending(path: "stale.wav")]) }
+        await original.value
+        #expect(store.currentTrackURL == replacement)
+        #expect(store.isPlaying)
+        #expect(players.playCount == 1)
+    }
+
     @Test("Picker errors preserve the scan and loading activity until completion or Stop",
           arguments: [false, true])
     func pickerErrorDuringLoad(stop: Bool) async throws {

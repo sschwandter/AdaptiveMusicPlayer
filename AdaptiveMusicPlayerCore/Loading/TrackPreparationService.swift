@@ -208,7 +208,6 @@ public struct TrackPreparationService: TrackPreparing {
     }
 
     private func resolveDroppedPlaylist(from urls: [URL]) async throws -> ScopedPlaylist {
-        let fileURLs = urls.filter(\.isFileURL)
         var folderAccesses: [ScopedFolderAccess] = []
         var seenFolders: Set<URL> = []
         var looseFiles: [URL] = []
@@ -216,8 +215,9 @@ public struct TrackPreparationService: TrackPreparing {
         // `ScopedFolderAccess`'s failable init rejects anything that is not a
         // readable directory, partitioning dropped folders from loose files off
         // the main actor.
-        for url in fileURLs {
+        for url in urls {
             try Task.checkCancellation()
+            guard url.isFileURL else { continue }
             let canonical = Self.canonicalURL(url)
             if seenFolders.contains(canonical) {
                 continue
@@ -244,8 +244,8 @@ public struct TrackPreparationService: TrackPreparing {
             }
         }
 
-        let tracks = Self.deduplicate(rawTracks)
-            .sorted(by: AudioPlaylistFolderScanner.sortByFullPath)
+        let unique = try Self.deduplicate(rawTracks, canonicalize: Self.canonicalURL)
+        let tracks = try AudioPlaylistFolderScanner.sortedTracks(unique)
 
         try Task.checkCancellation()
 
@@ -291,13 +291,15 @@ public struct TrackPreparationService: TrackPreparing {
         url.standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    private static func deduplicate(_ urls: [URL]) -> [URL] {
+    static func deduplicate(_ urls: [URL], canonicalize: (URL) -> URL) throws -> [URL] {
+        try Task.checkCancellation()
         var seen: Set<URL> = []
         var unique: [URL] = []
         unique.reserveCapacity(urls.count)
 
         for url in urls {
-            if seen.insert(canonicalURL(url)).inserted {
+            try Task.checkCancellation()
+            if seen.insert(canonicalize(url)).inserted {
                 unique.append(url)
             }
         }

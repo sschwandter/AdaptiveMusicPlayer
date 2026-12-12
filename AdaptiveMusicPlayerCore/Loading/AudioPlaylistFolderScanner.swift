@@ -80,9 +80,20 @@ public struct AudioPlaylistFolderScanner: AudioPlaylistFolderScanning {
             throw AudioPlaylistFolderScannerError.notADirectory(folderURL)
         }
 
-        return try await directoryEnumerator.recursivelyEnumerateFiles(in: folderURL)
-            .filter(audioFileClassifier.isPlayableFile(at:))
-            .sorted(by: Self.sortByFullPath)
+        let files = try await directoryEnumerator.recursivelyEnumerateFiles(in: folderURL)
+        let tracks = try files.filter { url in
+            try Task.checkCancellation()
+            return audioFileClassifier.isPlayableFile(at: url)
+        }
+        return try Self.sortedTracks(tracks)
+    }
+
+    static func sortedTracks(_ tracks: [URL]) throws -> [URL] {
+        try Task.checkCancellation()
+        return try tracks.sorted { lhs, rhs in
+            try Task.checkCancellation()
+            return sortByFullPath(lhs: lhs, rhs: rhs)
+        }
     }
 
     /// Public because drop loading sorts its merged file+folder track list
