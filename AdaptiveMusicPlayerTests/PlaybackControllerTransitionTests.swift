@@ -9,6 +9,67 @@ import os
 @Suite("PlaybackController Transition & Ownership Tests", .serialized)
 @MainActor
 struct PlaybackControllerTransitionTests {
+    @Test("Stop cancels the first scan or a replacement and rejects late results",
+          arguments: [false, true], [false, true])
+    func stopWhileLoading(replacing: Bool, scanning: Bool) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let original = folder.appending(path: "old.wav")
+        let incoming = folder.appending(path: "new.wav")
+        let scan = HeldFolderScan()
+        let players = RecordingPlayerFactory()
+        let gate = HardwareFetchGate()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(
+                folderScanner: scan,
+                trackLoader: StubTrackLoader(sampleRate: 44_100)
+            ),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: { await gate.fetch() }
+        )
+        func checkStop(_ enabled: Bool) {
+            let banner = store.sampleRatePresentation(isAttemptingPlaybackStart: false).banner
+            #expect(store.commandCapabilities.canStopPlayback == enabled)
+            #expect(store.contentViewState(sampleRateBanner: banner).transport.canStop == enabled)
+        }
+        checkStop(false)
+        if replacing {
+            controller.send(.loadFile(url: original, importerDismissalDelay: .zero))
+            await controller.waitForCurrentActivity()
+            controller.send(.seek(to: 0.5))
+            checkStop(true)
+        }
+        if scanning {
+            controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+            try await waitUntil { scan.pending.withLock { $0 != nil } }
+            #expect(store.sessionState.activity == .scanningFolder)
+        } else {
+            gate.armNextCall()
+            controller.send(.loadFile(url: incoming, importerDismissalDelay: .zero))
+            try await waitUntil { gate.blockedCallCount == 1 }
+            #expect(store.sessionState.activity == .loadingTrack)
+        }
+        checkStop(true)
+        #expect(!store.commandCapabilities.canTogglePlayPause)
+        // Capture the active task before Stop clears the controller's slot.
+        let completion = Task.immediate { @MainActor in await controller.waitForCurrentActivity() }
+        controller.send(.stop)
+        checkStop(replacing)
+        scan.pending.withLock { $0?.resume(returning: [incoming]) }
+        gate.release()
+        await completion.value
+        #expect(store.sessionState.activity == .idle)
+        #expect(!store.isPlaying)
+        #expect(!store.hasError)
+        #expect(store.currentTime == 0)
+        #expect(store.currentTrackURL == (replacing ? original : nil))
+        #expect(store.commandCapabilities.canTogglePlayPause == replacing)
+        #expect(players.playCount == (replacing ? 1 : 0))
+    }
+
     @Test("Picker errors preserve the scan and loading activity until completion or Stop",
           arguments: [false, true])
     func pickerErrorDuringLoad(stop: Bool) async throws {
@@ -814,6 +875,17 @@ struct PlaybackControllerTransitionTests {
             sampleRate: 44_100,
             duration: 1
         )
+    }
+}
+
+/// Model a filesystem scan that returns results even after cancellation.
+private nonisolated final class HeldFolderScan: AudioPlaylistFolderScanning {
+    let pending = OSAllocatedUnfairLock<CheckedContinuation<[URL], Never>?>(initialState: nil)
+
+    func scan(folderURL: URL) async throws -> [URL] {
+        await withCheckedContinuation { continuation in
+            pending.withLock { $0 = continuation }
+        }
     }
 }
 

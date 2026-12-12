@@ -19,7 +19,7 @@ struct PlaybackCommandCapabilities: Equatable {
         let hasLoadedFile = sessionState.hasLoadedAudio
 
         self.canTogglePlayPause = hasLoadedFile && !isLoading
-        self.canStopPlayback = hasLoadedFile && !isLoading
+        self.canStopPlayback = hasLoadedFile || isLoading
         self.canSeek = hasLoadedFile && !isLoading
         self.canAdjustVolume = !isLoading
         self.canPlayNextTrack = (sessionState.activePlaylist?.canMoveToNextTrack ?? false) && !isLoading
