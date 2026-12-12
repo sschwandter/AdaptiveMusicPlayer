@@ -173,6 +173,28 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.isPlaying == false)
     }
 
+    @Test("Playback commands work without a player window or focused file pickers")
+    func windowIndependentPlaybackCommands() async throws {
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: StubAudioPlayer.make),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
+        )
+        player.send(.loadFile(url: URL(fileURLWithPath: "/tmp/audio.wav"), importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        #expect(player.commandCapabilities.canTogglePlayPause)
+        player.send(.togglePlayPause)
+        #expect(!player.contentViewState.isPlaying)
+        player.send(.togglePlayPause)
+        await player.waitForCurrentLoad()
+        #expect(player.contentViewState.isPlaying)
+        #expect(player.commandCapabilities.canStopPlayback)
+        player.send(.stop)
+        #expect(!player.contentViewState.isPlaying)
+    }
+
     @Test("Stop functionality")
     func stopFunctionality() {
         let player = AudioPlayer(

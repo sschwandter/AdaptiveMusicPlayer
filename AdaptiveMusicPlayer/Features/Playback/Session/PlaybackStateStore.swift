@@ -2,27 +2,26 @@ import AdaptiveMusicPlayerCore
 import Foundation
 import Observation
 
-/// Equatable projection of playback menu command availability.
+/// Shared policy for playback menus, keyboard shortcuts and window controls.
 /// Stored separately from `PlaybackSessionState` so 10 Hz progress updates
 /// do not invalidate SwiftUI `Commands` / AppKit menu tracking.
 struct PlaybackCommandCapabilities: Equatable {
     let canTogglePlayPause: Bool
     let canStopPlayback: Bool
-    let canSkipForward: Bool
-    let canSkipBackward: Bool
+    let canSeek: Bool
+    let canAdjustVolume: Bool
     let canPlayNextTrack: Bool
     let canPlayPreviousTrack: Bool
     let canRevealCurrentTrackInFinder: Bool
 
     init(sessionState: PlaybackSessionState) {
         let isLoading = sessionState.isLoading
-        let hasLoadedFile = sessionState.currentDisplayTitle != nil
-        let canSkip = hasLoadedFile && !isLoading
+        let hasLoadedFile = sessionState.hasLoadedAudio
 
         self.canTogglePlayPause = hasLoadedFile && !isLoading
         self.canStopPlayback = hasLoadedFile && !isLoading
-        self.canSkipForward = canSkip
-        self.canSkipBackward = canSkip
+        self.canSeek = hasLoadedFile && !isLoading
+        self.canAdjustVolume = !isLoading
         self.canPlayNextTrack = (sessionState.activePlaylist?.canMoveToNextTrack ?? false) && !isLoading
         self.canPlayPreviousTrack = (sessionState.activePlaylist?.canMoveToPreviousTrack ?? false) && !isLoading
         self.canRevealCurrentTrackInFinder = sessionState.currentTrackURL != nil && hasLoadedFile

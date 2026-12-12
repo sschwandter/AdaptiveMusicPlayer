@@ -18,22 +18,21 @@ struct ContentViewStatePresenter {
             displayTitlesByTrackURL: input.sessionState.displayTitlesByTrackURL
         )
         let hasPlaylist = input.sessionState.activePlaylist?.trackCount ?? 0 > 1
-        let canPlayPreviousTrack = input.sessionState.activePlaylist?.canMoveToPreviousTrack ?? false
-        let canPlayNextTrack = input.sessionState.activePlaylist?.canMoveToNextTrack ?? false
+        let capabilities = PlaybackCommandCapabilities(sessionState: input.sessionState)
         let isLoading = input.sessionState.isLoading
         let isPlaying = input.sessionState.isPlaying
         let currentTrackTitle = input.sessionState.currentDisplayTitle
         let duration = input.sessionState.duration
         let isSeeking = input.sessionState.isSeeking
-        let hasLoadedFile = currentTrackTitle != nil
+        let hasLoadedFile = input.sessionState.hasLoadedAudio
 
         let transport = TransportControlsPresentation(
-            canPlayPreviousTrack: canPlayPreviousTrack && !isLoading,
-            canPlayPause: hasLoadedFile && !isLoading,
-            canSkip: hasLoadedFile && !isLoading,
-            canPlayNextTrack: canPlayNextTrack && !isLoading,
-            canStop: hasLoadedFile && !isLoading,
-            canAdjustVolume: !isLoading,
+            canPlayPreviousTrack: capabilities.canPlayPreviousTrack,
+            canPlayPause: capabilities.canTogglePlayPause,
+            canSkip: capabilities.canSeek,
+            canPlayNextTrack: capabilities.canPlayNextTrack,
+            canStop: capabilities.canStopPlayback,
+            canAdjustVolume: capabilities.canAdjustVolume,
             playPauseSymbolName: isPlaying ? "pause.fill" : "play.fill",
             playPauseHelp: isPlaying ? "Pause (Space)" : "Play (Space)"
         )
@@ -52,7 +51,7 @@ struct ContentViewStatePresenter {
             isLoading: isLoading,
             isPlaying: isPlaying,
             hasLoadedFile: hasLoadedFile,
-            sliderIsEnabled: hasLoadedFile && !isLoading,
+            sliderIsEnabled: capabilities.canSeek,
             sliderOpacity: hasLoadedFile ? (isLoading ? 0.7 : 1.0) : 0.45,
             sampleRateBanner: input.sampleRateBanner,
             transport: transport,
