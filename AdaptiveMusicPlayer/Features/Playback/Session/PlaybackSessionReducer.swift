@@ -19,7 +19,7 @@ enum PlaybackAction {
     case playbackStarting
     case playbackStartCancelled
     case playbackStarted(audioInfo: AudioInfo, hardwareInfo: AudioDeviceInfo?, position: Double)
-    case playbackPaused(AudioInfo)
+    case playbackPaused(AudioInfo, position: Double)
     case playbackStopped(preservedAudioInfo: AudioInfo?)
     case playbackFinished(AudioInfo?)
     case progressChanged(Double)
@@ -91,8 +91,9 @@ struct PlaybackSessionReducer {
             nextState.lastError = nil
             applyHardwareInfo(hardwareInfo, to: &nextState)
 
-        case .playbackPaused(let audioInfo):
+        case .playbackPaused(let audioInfo, let position):
             nextState.playback = .paused(audioInfo)
+            nextState.currentTime = position
             nextState.activity = .idle
             nextState.lastError = nil
 

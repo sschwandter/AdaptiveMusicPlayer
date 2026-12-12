@@ -483,7 +483,7 @@ struct PlaybackControllerTransitionTests {
         await controller.waitForCurrentActivity()
         try await waitUntil { tracker.streamContinuation != nil }
         let stream = try #require(tracker.streamContinuation)
-        stream.yield(.progress(0.5))
+        tracker.advance(to: 0.5)
         try await waitUntil { store.currentTime == 0.5 }
 
         // Deliver to the waiting consumer, then cancel before it can resume.
@@ -616,6 +616,45 @@ struct PlaybackControllerTransitionTests {
 
         #expect(player.contentViewState.playlistTrackPosition == "2 of 2")
         #expect(player.contentViewState.isPlaying)
+    }
+
+    @Test("Queued samples cannot undo a seek in either direction", arguments: [true, false])
+    func queuedProgressAcrossSeek(forward: Bool) async throws {
+        let url = URL(fileURLWithPath: "/tmp/seek.wav")
+        let tracker = RecordingPlaybackProgressTracker()
+        let players = RecordingPlayerFactory()
+        let store = PlaybackStateStore()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: RoutingStubTrackLoader(
+                dataByURL: [url: Self.loadedData(for: url, duration: 180)]
+            )),
+            progressTracker: tracker,
+            fetchHardwareInfo: { Self.defaultDeviceInfo }
+        )
+        controller.send(.loadFile(url: url, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        let player = try #require(players.latestPlayer)
+        let stream = try #require(tracker.streamContinuation)
+        let target = forward ? 80.0 : 20.0
+        player.currentTime = 50
+        stream.yield(.progress(50))
+        controller.send(.seek(to: target))
+        #expect(store.currentTime == target)
+
+        // Advance the player slightly before the queued tick can be consumed.
+        player.currentTime = target + 0.25
+        try await waitUntil { store.currentTime != target }
+        let banner = store.sampleRatePresentation(isAttemptingPlaybackStart: false).banner
+        #expect(store.contentViewState(sampleRateBanner: banner).currentTime == target + 0.25)
+        player.currentTime = target + 0.5
+        controller.send(.skipForward)
+        #expect(player.currentTime == target + 10.5)
+        player.currentTime = target + 11
+        controller.send(.togglePlayPause)
+        #expect(store.currentTime == target + 11)
+        #expect(!store.isPlaying)
     }
 
     @Test("Immediate transport after replay uses the rewound playhead")
@@ -770,7 +809,7 @@ struct PlaybackControllerTransitionTests {
             didInvalidateCapabilities.withLock { $0 = true }
         }
 
-        progressTracker.streamContinuation?.yield(.progress(0.25))
+        progressTracker.advance(to: 0.25)
         try await waitUntil { player.contentViewState.currentTime == 0.25 }
 
         #expect(didInvalidateCapabilities.withLock { $0 } == false)

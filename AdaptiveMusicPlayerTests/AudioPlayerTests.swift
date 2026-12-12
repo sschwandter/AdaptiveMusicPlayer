@@ -76,7 +76,7 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.isSeeking)
 
         // Send progress update while seeking
-        progressTracker.streamContinuation?.yield(.progress(0.75))
+        progressTracker.advance(to: 0.75)
         try await Task.sleep(for: .milliseconds(50))
 
         // Current time should NOT have updated from the progress event
@@ -88,7 +88,7 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.currentTime == 0.5)
 
         // Progress updates should resume
-        progressTracker.streamContinuation?.yield(.progress(0.6))
+        progressTracker.advance(to: 0.6)
         try await waitUntil { player.contentViewState.currentTime == 0.6 }
         #expect(player.contentViewState.currentTime == 0.6)
     }
@@ -133,11 +133,11 @@ struct AudioPlayerTests {
             player.contentViewState.isPlaying && progressTracker.streamContinuation != nil
         }
 
-        progressTracker.streamContinuation?.yield(.progress(0.25))
+        progressTracker.advance(to: 0.25)
         try await waitUntil { player.contentViewState.currentTime == 0.25 }
         #expect(player.contentViewState.currentTime == 0.25)
 
-        progressTracker.streamContinuation?.yield(.progress(0.5))
+        progressTracker.advance(to: 0.5)
         try await waitUntil { player.contentViewState.currentTime == 0.5 }
         #expect(player.contentViewState.currentTime == 0.5)
     }
@@ -225,7 +225,7 @@ struct AudioPlayerTests {
         await player.waitForCurrentLoad()
 
         try await waitUntil { progressTracker.streamContinuation != nil }
-        progressTracker.streamContinuation?.yield(.progress(2.5))
+        progressTracker.advance(to: 2.5)
         try await waitUntil { player.contentViewState.currentTime == 2.5 }
 
         player.send(.stop)
