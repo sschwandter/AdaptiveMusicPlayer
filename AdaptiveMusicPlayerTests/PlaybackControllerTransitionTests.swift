@@ -317,6 +317,56 @@ struct PlaybackControllerTransitionTests {
         )
     }
 
+    @Test("Queued playback events cannot override Stop or replacement",
+          arguments: [ProgressEvent.finished, .failed("stale"), .progress(0.8)], [false, true])
+    func queuedEventsAfterCancellation(event: ProgressEvent, replace: Bool) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let first = folder.appending(path: "1.wav")
+        let second = folder.appending(path: "2.wav")
+        let replacement = folder.appending(path: "replacement.wav")
+        let tracker = RecordingPlaybackProgressTracker()
+        let gate = HardwareFetchGate()
+        let store = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        let controller = PlaybackController(
+            stateStore: store,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(
+                folderScanner: DelayedFolderScanner(delay: 0, tracks: [first, second]),
+                trackLoader: StubTrackLoader(sampleRate: 44_100)
+            ),
+            progressTracker: tracker,
+            fetchHardwareInfo: { await gate.fetch() }
+        )
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        try await waitUntil { tracker.streamContinuation != nil }
+        let stream = try #require(tracker.streamContinuation)
+        stream.yield(.progress(0.5))
+        try await waitUntil { store.currentTime == 0.5 }
+
+        // Deliver to the waiting consumer, then cancel before it can resume.
+        stream.yield(event)
+        stream.finish()
+        if replace {
+            gate.armNextCall()
+            controller.send(.loadFile(url: replacement, importerDismissalDelay: .zero))
+            try await waitUntil { gate.blockedCallCount == 1 }
+        } else {
+            controller.send(.stop)
+            await Task { @MainActor in }.value
+        }
+        #expect(store.currentTime == 0)
+        #expect(!store.hasError)
+        #expect(store.isLoading == replace)
+        if replace { gate.release() }
+        await controller.waitForCurrentActivity()
+        #expect(store.currentTrackURL == (replace ? replacement : first))
+        #expect(store.isPlaying == replace)
+        #expect(players.playCount == (replace ? 2 : 1))
+    }
+
     @Test("Natural finish in a multi-track playlist automatically loads and plays the next track")
     func naturalFinishAdvancesToNextPlaylistTrack() async throws {
         let folderURL = try TemporaryFolder.make()

@@ -439,7 +439,9 @@ final class PlaybackController {
         )
         progressTrackingTask = Task { @MainActor [weak self] in
             for await event in progressStream {
-                guard let self else { return }
+                // A delivered event can resume after Stop or a replacement
+                // cancelled this session's consumer on the main actor.
+                guard !Task.isCancelled, let self else { return }
 
                 switch event {
                 case .progress(let time):
