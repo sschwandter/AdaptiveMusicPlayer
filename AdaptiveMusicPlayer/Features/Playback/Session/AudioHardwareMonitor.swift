@@ -9,6 +9,8 @@ final class AudioHardwareMonitor {
     // Monotonic counter for latest-wins ordering so a slower Core Audio query
     // finishing late cannot overwrite a newer device snapshot.
     private var refreshGeneration: UInt64 = 0
+    private var acceptedGeneration: UInt64 = 0
+    private var latestInfo: AudioDeviceInfo?
 
     init(
         stateStore: PlaybackStateStore,
@@ -43,17 +45,23 @@ final class AudioHardwareMonitor {
         hardwareObserver.stopObserving()
     }
 
-    /// Pure read used by session transitions so fresh hardware info can be
-    /// fetched off the critical commit path and applied atomically.
+    /// Polls, notifications and transition commits all share the same ordering.
+    /// A slow caller still needs a result for its commit, so return the most
+    /// recent completed snapshot, including nil after a device disconnect.
     func fetchHardwareInfo() async -> AudioDeviceInfo? {
-        await hardwareInfoProvider.getCurrentAudioDeviceInfo()
-    }
-
-    func refreshHardwareInfo() async {
         refreshGeneration &+= 1
         let generation = refreshGeneration
         let deviceInfo = await hardwareInfoProvider.getCurrentAudioDeviceInfo()
-        guard generation == refreshGeneration else { return }
+        if generation > acceptedGeneration, !Task.isCancelled {
+            acceptedGeneration = generation
+            latestInfo = deviceInfo
+        }
+        return latestInfo
+    }
+
+    func refreshHardwareInfo() async {
+        let deviceInfo = await fetchHardwareInfo()
+        guard !Task.isCancelled else { return }
         stateStore.dispatch(.hardwareInfoChanged(deviceInfo))
     }
 }

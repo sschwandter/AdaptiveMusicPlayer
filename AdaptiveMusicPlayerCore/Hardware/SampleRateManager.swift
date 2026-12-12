@@ -35,13 +35,48 @@ public protocol SampleRateManaging: Sendable {
     func getCurrentDeviceInfo() async -> AudioDeviceInfo?
 }
 
+/// The synchronous device operations used on the manager actor.
+protocol SampleRateOutput: Sendable {
+    var id: AudioObjectID { get }
+    var name: String { get throws }
+    var nominalSampleRate: Double { get throws }
+    var availableNominalSampleRates: [AudioValueRange] { get throws }
+    func setNominalSampleRate(_ rate: Double) throws
+}
+
+extension AudioHardwareDevice: SampleRateOutput {}
+
 /// Core Audio implementation of sample rate management
 public actor CoreAudioSampleRateManager: SampleRateManaging {
-    private let hardwareSystem = AudioHardwareSystem.shared
+    private let getDefaultAudioDevice: @Sendable () throws -> any SampleRateOutput
+    private let timeout: Duration
+    private var settling: Task<Void, Error>?
 
-    public init() {}
+    public init() {
+        timeout = SampleRateSettling.defaultTimeout
+        getDefaultAudioDevice = {
+            guard let device = try AudioHardwareSystem.shared.defaultOutputDevice else {
+                throw SampleRateManagerError.noDefaultOutputDevice
+            }
+            return device
+        }
+    }
+
+    init(timeout: Duration, output: @escaping @Sendable () throws -> any SampleRateOutput) {
+        self.timeout = timeout
+        self.getDefaultAudioDevice = output
+    }
+
+    // A replacement may see its own rate before the preceding write takes
+    // effect. Wait for that write before taking the engine's fast path.
+    private func drainPendingSwitch() async {
+        while let settling {
+            _ = await settling.result
+        }
+    }
 
     public func getCurrentSampleRate() async -> Double? {
+        await drainPendingSwitch()
         guard let device = try? getDefaultAudioDevice() else {
             return nil
         }
@@ -49,8 +84,28 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
     }
 
     public func setSampleRate(_ rate: Double) async throws {
+        await drainPendingSwitch()
+        try Task.checkCancellation()
         let device = try getDefaultAudioDevice()
+        let failure: Error?
+        do {
+            try await switchRate(rate, on: device)
+            failure = nil
+        } catch {
+            failure = error
+        }
+        await drainPendingSwitch()
+        try Task.checkCancellation()
+        // Retry at most once if the default output changed during settling.
+        let current = try getDefaultAudioDevice()
+        if current.id != device.id {
+            try await switchRate(rate, on: current)
+        } else if let failure {
+            throw failure
+        }
+    }
 
+    private func switchRate(_ rate: Double, on device: any SampleRateOutput) async throws {
         // Check if sample rate is supported FIRST (honoring tolerance and
         // clamping tiny floating-point drift onto the device's range).
         let supportedRanges = try device.availableNominalSampleRates
@@ -67,8 +122,21 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
         // Core Audio rate switches complete asynchronously on the hardware;
         // wait for the nominal rate to settle before `AVAudioPlayer` prepares
         // and starts so playback does not lock onto the old device rate.
+        try Task.checkCancellation()
         try device.setNominalSampleRate(targetRate)
-        try await waitForSampleRateToSettle(targetRate, on: device)
+        // The driver has accepted the write. Its bounded settling task belongs
+        // to the device manager, independent of the requesting track's lifetime.
+        let pending = Task {
+            defer { settling = nil }
+            try await SampleRateSettling.waitForSampleRateToSettle(
+                targetRate: targetRate, timeout: timeout
+            ) {
+                try? device.nominalSampleRate
+            }
+        }
+        settling = pending
+        try await pending.value
+        try Task.checkCancellation()
     }
 
     public func getCurrentDeviceInfo() async -> AudioDeviceInfo? {
@@ -94,22 +162,5 @@ public actor CoreAudioSampleRateManager: SampleRateManaging {
             supportedSampleRates: supportedRates,
             supportedSampleRateRanges: supportedRateRanges
         )
-    }
-
-    // MARK: - Private Methods
-
-    private func getDefaultAudioDevice() throws -> AudioHardwareDevice {
-        guard let device = try hardwareSystem.defaultOutputDevice else {
-            throw SampleRateManagerError.noDefaultOutputDevice
-        }
-        return device
-    }
-
-    private func waitForSampleRateToSettle(_ targetRate: Double, on device: AudioHardwareDevice) async throws {
-        try await SampleRateSettling.waitForSampleRateToSettle(
-            targetRate: targetRate
-        ) {
-            try? device.nominalSampleRate
-        }
     }
 }
