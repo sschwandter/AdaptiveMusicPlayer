@@ -69,7 +69,7 @@ final class StartupFolderStore {
     }
 
     var folderName: String? {
-        folderDisplayPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+        folderDisplayPath.map { URL(fileURLWithPath: $0, isDirectory: true).lastPathComponent }
     }
 
     init(

@@ -203,11 +203,10 @@ public struct TrackPreparationService: TrackPreparing {
         let tracks = try await folderScanner.scan(folderURL: folderAccess.directoryURL)
         try Task.checkCancellation()
 
-        let startIndex = preferredTrackRelativePath.flatMap { targetRelativePath in
-            tracks.firstIndex { trackURL in
-                FolderRelativePath.relativePath(of: trackURL, inside: url) == targetRelativePath
-            }
+        let startIndex = try preferredTrackRelativePath.flatMap {
+            try FolderRelativePath.firstIndex(of: $0, in: tracks, inside: url)
         } ?? 0
+        try Task.checkCancellation()
 
         guard let scopedPlaylist = ScopedPlaylist.folderPlaylist(
             tracks: tracks,

@@ -5,8 +5,26 @@ import Foundation
 /// prefixes (such as `/var` vs `/private/var`) or folder locations shift.
 public enum FolderRelativePath {
     public static func relativePath(of fileURL: URL, inside folderURL: URL) -> String? {
-        let folderPath = canonicalPath(folderURL)
-        let filePath = canonicalPath(fileURL)
+        relativePath(of: canonicalPath(fileURL), inside: canonicalPath(folderURL))
+    }
+
+    static func firstIndex(
+        of relativePath: String, in tracks: [URL], inside folderURL: URL,
+        canonicalize: (URL) -> String = canonicalPath
+    ) throws -> Int? {
+        try Task.checkCancellation()
+        let root = canonicalize(folderURL)
+        for (index, track) in tracks.enumerated() {
+            try Task.checkCancellation()
+            let path = canonicalize(track)
+            if Self.relativePath(of: path, inside: root) == relativePath {
+                return index
+            }
+        }
+        return nil
+    }
+
+    private static func relativePath(of filePath: String, inside folderPath: String) -> String? {
         let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
 
         guard filePath.hasPrefix(prefix) else { return nil }
