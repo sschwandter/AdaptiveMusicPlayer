@@ -112,7 +112,7 @@ struct StartupFolderTests {
     }
 
     @Test("StartupFolderStore ignores active track updates for a different folder")
-    func storeIgnoresTrackFromStaleFolder() throws {
+    func storeIgnoresTrackFromStaleFolder() async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { cleanupDefaults(suiteName: suiteName) }
 
@@ -127,9 +127,10 @@ struct StartupFolderTests {
         try TemporaryFolder.writeWaveFile(at: trackInA)
 
         let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: StubStartupFolderBookmarkCodec())
+        try store.saveStartupFolder(folderA)
+        let memory = await store.prepareTrackMemory(for: trackInA, in: folderA)
         try store.saveStartupFolder(folderB)
-
-        store.recordActiveStartupTrack(trackInA, in: folderA)
+        store.commitTrackMemory(memory)
         #expect(store.lastPlayedTrackRelativePath == nil)
     }
 
@@ -180,6 +181,62 @@ struct StartupFolderTests {
         #expect(secondRunPlayers.playCount == 0)
     }
 
+    @Test("Opening or dropping the configured folder keeps tracking selections", arguments: [false, true])
+    func reopenConfiguredFolder(drop: Bool) async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { cleanupDefaults(suiteName: suiteName) }
+        let root = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(root) }
+        let folder = root.appending(path: "Music")
+        try TemporaryFolder.writeWaveFile(at: folder.appending(path: "01.wav"))
+        try TemporaryFolder.writeWaveFile(at: folder.appending(path: "02.wav"))
+        let alias = root.appending(path: "Alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+        let codec = StubStartupFolderBookmarkCodec()
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec)
+        try store.saveStartupFolder(alias)
+        let player = makePlayer(store: store)
+        player.send(drop ? .loadDroppedItems(urls: [folder]) : .loadFolder(url: folder, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        #expect(store.lastPlayedTrackRelativePath == "01.wav")
+        player.send(.selectPlaylistTrack(index: 1))
+        await player.waitForCurrentLoad()
+        #expect(store.lastPlayedTrackRelativePath == "02.wav")
+        player.send(.stop)
+        let restarted = makePlayer(store: StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec))
+        restarted.send(.loadStartupFolder)
+        await restarted.waitForCurrentLoad()
+        #expect(restarted.contentViewState.currentTrackTitle == "02.wav")
+        #expect(!restarted.contentViewState.isPlaying)
+    }
+
+    @Test("Unrelated folders and mixed drops detach track memory", arguments: [false, true])
+    func unrelatedFolderOrMixedDrop(mixed: Bool) async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { cleanupDefaults(suiteName: suiteName) }
+        let root = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(root) }
+        let folder = root.appending(path: "Music")
+        let other = root.appending(path: "Other")
+        let external = other.appending(path: "outside.wav")
+        try TemporaryFolder.writeWaveFile(at: folder.appending(path: "01.wav"))
+        try TemporaryFolder.writeWaveFile(at: external)
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: StubStartupFolderBookmarkCodec())
+        try store.saveStartupFolder(folder)
+        let player = makePlayer(store: store)
+        player.send(.loadStartupFolder)
+        await player.waitForCurrentLoad()
+        #expect(store.lastPlayedTrackRelativePath == "01.wav")
+        player.send(mixed ? .loadDroppedItems(urls: [folder, external]) : .loadFolder(url: other, importerDismissalDelay: .zero))
+        await player.waitForCurrentLoad()
+        #expect(store.lastPlayedTrackRelativePath == nil)
+        if mixed {
+            player.send(.selectPlaylistTrack(index: 1))
+            await player.waitForCurrentLoad()
+            #expect(store.lastPlayedTrackRelativePath == nil)
+        }
+    }
+
     @Test("Opening an external file clears remembered startup track so next launch starts at track 1")
     func openingExternalFileResetsRememberedTrack() async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
@@ -226,8 +283,8 @@ struct StartupFolderTests {
         #expect(restartedPlayer.contentViewState.isPlaying == false)
     }
 
-    @Test("Missing or corrupt remembered track falls back to track 1", arguments: [true, false])
-    func invalidRememberedTrackFallsBackToFirstTrack(deleted: Bool) async throws {
+    @Test("Missing or corrupt remembered track falls back to track 1", arguments: [true, false], [2, 3])
+    func invalidRememberedTrackFallsBackToFirstTrack(deleted: Bool, position: Int) async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { cleanupDefaults(suiteName: suiteName) }
 
@@ -236,18 +293,19 @@ struct StartupFolderTests {
 
         let firstTrack = root.appending(path: "01-first.wav")
         let secondTrack = root.appending(path: "02-second.wav")
-        try TemporaryFolder.writeWaveFile(at: firstTrack)
-        try TemporaryFolder.writeWaveFile(at: secondTrack)
-
-        let codec = StubStartupFolderBookmarkCodec()
-        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec)
+        let thirdTrack = root.appending(path: "03-third.wav")
+        for track in [firstTrack, secondTrack, thirdTrack] {
+            try TemporaryFolder.writeWaveFile(at: track)
+        }
+        let remembered = position == 2 ? secondTrack : thirdTrack
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: StubStartupFolderBookmarkCodec())
         try store.saveStartupFolder(root)
-        store.recordActiveStartupTrack(secondTrack, in: root)
+        store.commitTrackMemory(await store.prepareTrackMemory(for: remembered, in: root))
 
         if deleted {
-            try FileManager.default.removeItem(at: secondTrack)
+            try FileManager.default.removeItem(at: remembered)
         } else {
-            try Data().write(to: secondTrack)
+            try Data().write(to: remembered)
         }
 
         let player = makePlayer(store: store)
@@ -255,9 +313,41 @@ struct StartupFolderTests {
         await player.waitForCurrentLoad()
 
         #expect(player.contentViewState.currentTrackTitle == "01-first.wav")
-        #expect(player.contentViewState.playlistTrackPosition == (deleted ? "1 of 1" : "1 of 2"))
+        #expect(player.contentViewState.playlistTrackPosition == (deleted ? "1 of 2" : "1 of 3"))
         #expect(player.contentViewState.sampleRateBanner.style != .error)
         #expect(player.contentViewState.isPlaying == false)
+    }
+
+    @Test("A corrupt remembered track skips earlier broken tracks and reports an exhausted playlist",
+          arguments: [false, true])
+    func multipleCorruptTracks(allCorrupt: Bool) async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { cleanupDefaults(suiteName: suiteName) }
+        let root = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(root) }
+        let second = root.appending(path: "02.wav")
+        let third = root.appending(path: "03.wav")
+        try TemporaryFolder.writeFile(at: root.appending(path: "01.wav"))
+        try TemporaryFolder.writeFile(at: second)
+        if allCorrupt {
+            try TemporaryFolder.writeFile(at: third)
+        } else {
+            try TemporaryFolder.writeWaveFile(at: third)
+        }
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: StubStartupFolderBookmarkCodec())
+        try store.saveStartupFolder(root)
+        store.commitTrackMemory(await store.prepareTrackMemory(for: second, in: root))
+        let player = makePlayer(store: store)
+        player.send(.loadStartupFolder)
+        await player.waitForCurrentLoad()
+        #expect(!player.contentViewState.isPlaying)
+        if allCorrupt {
+            #expect(player.contentViewState.sampleRateBanner.helpText.contains("None of the 3 tracks"))
+            #expect(store.lastPlayedTrackRelativePath == "02.wav")
+        } else {
+            #expect(player.contentViewState.currentTrackTitle == "03.wav")
+            #expect(store.lastPlayedTrackRelativePath == "03.wav")
+        }
     }
 
     enum Replacement: CaseIterable { case stop, file, clear, change }

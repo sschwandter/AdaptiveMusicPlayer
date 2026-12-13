@@ -200,7 +200,7 @@ public struct TrackPreparationService: TrackPreparing {
             throw PlaybackError.loadFailed("Cannot access folder")
         }
 
-        let tracks = try await folderScanner.scan(folderURL: url)
+        let tracks = try await folderScanner.scan(folderURL: folderAccess.directoryURL)
         try Task.checkCancellation()
 
         let startIndex = preferredTrackRelativePath.flatMap { targetRelativePath in
@@ -247,7 +247,7 @@ public struct TrackPreparationService: TrackPreparing {
         var rawTracks: [URL] = []
         for folderAccess in folderAccesses {
             try Task.checkCancellation()
-            rawTracks += try await folderScanner.scan(folderURL: folderAccess.folderURL)
+            rawTracks += try await folderScanner.scan(folderURL: folderAccess.directoryURL)
         }
 
         for url in looseFiles {

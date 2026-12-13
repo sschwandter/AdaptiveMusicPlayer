@@ -158,8 +158,7 @@ final class PlaybackController {
                     source: .folder(folderURL, preferredTrackRelativePath: preferredTrackRelativePath),
                     initialPhase: .scanningFolder,
                     importerDismissalDelay: .zero,
-                    trigger: .startupFolder,
-                    startupFolderURL: folderURL
+                    trigger: .startupFolder
                 )
             }
         }
@@ -210,8 +209,7 @@ final class PlaybackController {
         source: TrackLoadSource,
         initialPhase: PlaybackLoadPhase,
         importerDismissalDelay: Duration,
-        trigger: PlaybackLoadTrigger,
-        startupFolderURL: URL? = nil
+        trigger: PlaybackLoadTrigger
     ) {
         let autoplayOnSuccess = PlaybackPolicy.shouldAutoplay(
             for: trigger,
@@ -238,33 +236,44 @@ final class PlaybackController {
                 self?.dispatch(.loadPhaseUpdated(.loadingTrack))
             }
 
-            // Only a new collection can fall back to another entry. Keep the
-            // original ordering and folder grants until a candidate commits.
+            // Only single-folder imports can own startup track memory. A mixed
+            // drop can hold one folder grant plus any number of loose files.
+            let folderURL: URL?
+            switch source {
+            case .folder(let url, _): folderURL = url
+            case .droppedItems(let urls) where urls.count == 1: folderURL = playlist.folderAccesses.first?.folderURL
+            case .playlistTrack: folderURL = self?.activeStartupFolderURL
+            case .file, .droppedItems: folderURL = nil
+            }
+
+            // Try the remembered entry first, then the remaining tracks in playlist order.
             var candidate = playlist
+            var remaining = (0..<playlist.trackCount).lazy.filter { $0 != playlist.currentIndex }.makeIterator()
             let info: AudioInfo
             while true {
                 try Task.checkCancellation()
                 do {
                     let data = try await trackPreparer.loadAudioData(from: candidate.currentTrackURL)
                     try Task.checkCancellation()
+                    let memory = await self?.startupFolderStore?.prepareTrackMemory(
+                        for: candidate.currentTrackURL, in: folderURL
+                    )
+                    try Task.checkCancellation()
                     let hardware = await fetchHardwareInfo()
                     guard let self, self.isCurrentTransition(generation) else { return }
                     info = try self.commitLoad(candidate, source: source, audioData: data, hardwareInfo: hardware)
-                    self.updateStartupFolderTrackMemory(
-                        for: trigger,
-                        committedTrackURL: candidate.currentTrackURL,
-                        startupFolderURL: startupFolderURL
-                    )
+                    self.activeStartupFolderURL = memory?.folderURL
+                    if let memory {
+                        self.startupFolderStore?.commitTrackMemory(memory)
+                    }
                     break
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
                     guard source.requiresFolderScan, playlist.trackCount > 1 else { throw error }
-                    // A remembered track can start anywhere. Wrap once and try each entry at most once.
-                    let nextIndex = (candidate.currentIndex + 1) % playlist.trackCount
-                    guard nextIndex != playlist.currentIndex,
-                          let next = candidate.movingToTrack(at: nextIndex) else {
+                    guard let nextIndex = remaining.next(),
+                          let next = playlist.movingToTrack(at: nextIndex) else {
                         throw PlaybackError.loadFailed("None of the \(playlist.trackCount) tracks could be opened.")
                     }
                     candidate = next
@@ -308,29 +317,6 @@ final class PlaybackController {
             titleLoader.refresh(for: scopedPlaylist.playlist.tracks)
         }
         return audioInfo
-    }
-
-    private func updateStartupFolderTrackMemory(
-        for trigger: PlaybackLoadTrigger,
-        committedTrackURL: URL,
-        startupFolderURL: URL?
-    ) {
-        switch trigger {
-        case .startupFolder:
-            activeStartupFolderURL = startupFolderURL
-            if let startupFolderURL {
-                startupFolderStore?.recordActiveStartupTrack(committedTrackURL, in: startupFolderURL)
-            }
-
-        case .navigatePlaylist, .selectPlaylistTrack, .trackFinished:
-            if let activeStartupFolderURL {
-                startupFolderStore?.recordActiveStartupTrack(committedTrackURL, in: activeStartupFolderURL)
-            }
-
-        case .openFile, .openFolder, .dropItems:
-            activeStartupFolderURL = nil
-            startupFolderStore?.clearLastPlayedTrack()
-        }
     }
 
     // MARK: - Playback Control

@@ -138,27 +138,35 @@ final class StartupFolderStore {
         }
     }
 
-    func recordActiveStartupTrack(_ trackURL: URL, in startupFolderURL: URL) {
-        guard let configuredPath = folderDisplayPath else { return }
-
-        let configuredCanonical = FolderRelativePath.canonicalPath(URL(fileURLWithPath: configuredPath))
-        let folderCanonical = FolderRelativePath.canonicalPath(startupFolderURL)
-        guard configuredCanonical == folderCanonical else { return }
-
-        guard let relativePath = FolderRelativePath.relativePath(of: trackURL, inside: startupFolderURL) else {
-            return
-        }
-
-        if lastPlayedTrackRelativePath != relativePath {
-            userDefaults.set(relativePath, forKey: StorageKeys.lastPlayedTrackRelativePath)
-            lastPlayedTrackRelativePath = relativePath
-        }
+    struct TrackMemory: Sendable {
+        fileprivate let revision: UInt64
+        let folderURL: URL?
+        fileprivate let relativePath: String?
     }
 
-    func clearLastPlayedTrack() {
-        guard lastPlayedTrackRelativePath != nil else { return }
-        userDefaults.removeObject(forKey: StorageKeys.lastPlayedTrackRelativePath)
-        lastPlayedTrackRelativePath = nil
+    // Prepare filesystem-dependent identity before the synchronous playback commit.
+    func prepareTrackMemory(for track: URL, in folder: URL?) async -> TrackMemory {
+        let revision = configurationRevision
+        if let folder, let folderDisplayPath,
+           let path = await Self.matchTrack(track, in: folder, configuredPath: folderDisplayPath) {
+            return TrackMemory(revision: revision, folderURL: folder, relativePath: path)
+        }
+        return TrackMemory(revision: revision, folderURL: nil, relativePath: nil)
+    }
+
+    @concurrent
+    private static func matchTrack(_ track: URL, in folder: URL, configuredPath: String) async -> String? {
+        let configured = URL(fileURLWithPath: configuredPath)
+        guard FolderRelativePath.canonicalPath(configured) == FolderRelativePath.canonicalPath(folder) else {
+            return nil
+        }
+        return FolderRelativePath.relativePath(of: track, inside: folder)
+    }
+
+    func commitTrackMemory(_ memory: TrackMemory) {
+        guard configurationRevision == memory.revision, lastPlayedTrackRelativePath != memory.relativePath else { return }
+        userDefaults.set(memory.relativePath, forKey: StorageKeys.lastPlayedTrackRelativePath)
+        lastPlayedTrackRelativePath = memory.relativePath
     }
 
     @concurrent
