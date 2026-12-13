@@ -10,27 +10,29 @@ final class SoftwareUpdates: ObservableObject {
     )
 
     @Published private(set) var canCheck = false
-    @Published private(set) var automaticChecks = false
-    @Published private(set) var automaticDownloads = false
+    @Published private var checksEnabled = false
+    @Published private var downloadsEnabled = false
 
     init() {
         // Sparkle also changes these preferences through its own permission dialog.
         let updater = controller.updater
         updater.publisher(for: \.canCheckForUpdates).assign(to: &$canCheck)
-        updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$automaticChecks)
-        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$automaticDownloads)
+        updater.publisher(for: \.automaticallyChecksForUpdates).assign(to: &$checksEnabled)
+        updater.publisher(for: \.automaticallyDownloadsUpdates).assign(to: &$downloadsEnabled)
     }
 
     func checkForUpdates() {
         controller.checkForUpdates(nil)
     }
 
-    func setAutomaticChecks(_ enabled: Bool) {
-        controller.updater.automaticallyChecksForUpdates = enabled
+    var automaticChecks: Bool {
+        get { checksEnabled }
+        set { controller.updater.automaticallyChecksForUpdates = newValue }
     }
 
-    func setAutomaticDownloads(_ enabled: Bool) {
-        controller.updater.automaticallyDownloadsUpdates = enabled
+    var automaticDownloads: Bool {
+        get { downloadsEnabled }
+        set { controller.updater.automaticallyDownloadsUpdates = newValue }
     }
 }
 
@@ -39,16 +41,14 @@ struct UpdateCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .appInfo) {
-            Button("Check for Updates…", action: updates.checkForUpdates)
-                .disabled(!updates.canCheck)
+            Button("Check for Updates…") {
+                updates.checkForUpdates()
+            }
+            .disabled(!updates.canCheck)
             Menu("Automatic Updates") {
-                Toggle("Check for Updates", isOn: Binding(
-                    get: { updates.automaticChecks }, set: updates.setAutomaticChecks
-                ))
-                Toggle("Download and Install Updates", isOn: Binding(
-                    get: { updates.automaticDownloads }, set: updates.setAutomaticDownloads
-                ))
-                .disabled(!updates.automaticChecks)
+                Toggle("Check for Updates", isOn: $updates.automaticChecks)
+                Toggle("Download and Install Updates", isOn: $updates.automaticDownloads)
+                    .disabled(!updates.automaticChecks)
             }
         }
     }
