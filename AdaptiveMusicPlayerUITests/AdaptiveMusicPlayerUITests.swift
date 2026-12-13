@@ -9,6 +9,7 @@ final class AdaptiveMusicPlayerUITests: XCTestCase {
     @MainActor
     func testInitialWindowState() throws {
         let app = XCUIApplication()
+        app.launchArguments.append("-skipStartupFolder")
         app.launch()
 
         let window = app.windows.firstMatch

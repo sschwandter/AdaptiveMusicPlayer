@@ -21,9 +21,10 @@ public struct ScopedPlaylist: Sendable {
 
     public static func folderPlaylist(
         tracks: [URL],
-        folderAccesses: [ScopedFolderAccess]
+        folderAccesses: [ScopedFolderAccess],
+        currentIndex: Int = 0
     ) -> ScopedPlaylist? {
-        guard let playlist = PlaybackPlaylist(tracks: tracks) else {
+        guard let playlist = PlaybackPlaylist(tracks: tracks, currentIndex: currentIndex) else {
             return nil
         }
 

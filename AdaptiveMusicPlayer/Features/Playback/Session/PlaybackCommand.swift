@@ -4,6 +4,7 @@ import Foundation
 enum PlaybackCommand {
     case loadFile(url: URL, importerDismissalDelay: Duration)
     case loadFolder(url: URL, importerDismissalDelay: Duration)
+    case loadStartupFolder
     case loadDroppedItems(urls: [URL])
     case reportFileSelectionError(String)
     case togglePlayPause
