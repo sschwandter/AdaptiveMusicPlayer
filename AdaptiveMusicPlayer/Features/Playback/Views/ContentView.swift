@@ -26,45 +26,44 @@ struct ContentView: View {
         // of rebuilding it dozens of times on every 10 Hz playback tick.
         let viewState = player.contentViewState
 
-        ZStack {
-            PlaybackBackgroundView()
-            contentStack(viewState)
-        }
-        .frame(width: LayoutMetrics.width)
-        .fitWindowToScreenOnResize()
-        .dropDestination(for: URL.self) { urls, _ in
-            let fileURLs = urls.filter(\.isFileURL)
-            guard !fileURLs.isEmpty else { return false }
-            player.send(.loadDroppedItems(urls: fileURLs))
-            return true
-        } isTargeted: { isDropTargeted = $0 }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .strokeBorder(.tint, lineWidth: 3)
-                    .padding(6)
-                    .allowsHitTesting(false)
-            }
-        }
-        .focusedSceneValue(\.windowFilePickerActions, windowFilePickerActions)
-        .fileImporter(
-            isPresented: $showingImporter,
-            allowedContentTypes: allowedImportContentTypes,
-            allowsMultipleSelection: false
-        ) { result in
-            let importTarget = activeImportTarget
-            showingImporter = false
-            activeImportTarget = nil
-
-            switch result {
-            case .success(let urls):
-                if let url = urls.first {
-                    handleImportedURL(url, target: importTarget)
+        // Only the player controls and playlist should determine the window size.
+        contentStack(viewState)
+            .frame(width: LayoutMetrics.width)
+            .background(PlaybackBackgroundView())
+            .fitWindowToScreenOnResize()
+            .dropDestination(for: URL.self) { urls, _ in
+                let fileURLs = urls.filter(\.isFileURL)
+                guard !fileURLs.isEmpty else { return false }
+                player.send(.loadDroppedItems(urls: fileURLs))
+                return true
+            } isTargeted: { isDropTargeted = $0 }
+            .overlay {
+                if isDropTargeted {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(.tint, lineWidth: 3)
+                        .padding(6)
+                        .allowsHitTesting(false)
                 }
-            case .failure(let error):
-                player.send(.reportFileSelectionError(error.localizedDescription))
             }
-        }
+            .focusedSceneValue(\.windowFilePickerActions, windowFilePickerActions)
+            .fileImporter(
+                isPresented: $showingImporter,
+                allowedContentTypes: allowedImportContentTypes,
+                allowsMultipleSelection: false
+            ) { result in
+                let importTarget = activeImportTarget
+                showingImporter = false
+                activeImportTarget = nil
+
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        handleImportedURL(url, target: importTarget)
+                    }
+                case .failure(let error):
+                    player.send(.reportFileSelectionError(error.localizedDescription))
+                }
+            }
     }
 
     private func contentStack(_ viewState: ContentViewState) -> some View {
