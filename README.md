@@ -15,6 +15,7 @@ Technical details: [Architecture notes](docs/ARCHITECTURE.md)
 - Automatic hardware sample-rate switching when needed
 - Playback progress, transport controls, and volume control
 - Playlist and folder playback support
+- The playlist grows down from the window’s top edge until all tracks fit or it reaches the usable bottom of the display. Scroll to see any remaining tracks. Drag the window edge to choose a height for this window. Shorter lists still shrink to fit.
 - When opening a folder or dropping several files, the player tries each track in order until one opens. Skipped tracks stay in the playlist. Selecting a specific track reports any error for that track.
 - Keyboard shortcuts for common playback actions
 - Stop (⌘.) cancels an active folder scan or file load. If a track was already loaded, it stays ready at the beginning.

@@ -1,17 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// Keeps the hosting window within its screen's visible frame whenever its size changes.
-nonisolated enum WindowScreenFitting {
-    static func playlistSpace(windowHeight: CGFloat, viewportHeight: CGFloat, visibleHeight: CGFloat) -> CGFloat {
-        let fixedHeight = max(0, windowHeight - viewportHeight)
-        return max(0, floor(visibleHeight - fixedHeight))
-    }
+/// The scroll view reports its actual height and the height of all rows.
+/// Their difference is the change needed to fit the entire playlist.
+nonisolated struct PlaylistMeasurement: Equatable {
+    let viewportHeight: CGFloat
+    let contentHeight: CGFloat
+    let rowHeight: CGFloat
+}
 
-    static func fittedFrame(for frame: CGRect, within visibleFrame: CGRect) -> CGRect {
+struct PlaylistMeasurementKey: PreferenceKey {
+    static var defaultValue: PlaylistMeasurement? { nil }
+
+    static func reduce(value: inout PlaylistMeasurement?, nextValue: () -> PlaylistMeasurement?) {
+        value = nextValue() ?? value
+    }
+}
+
+nonisolated enum WindowScreenFitting {
+    static func fittedFrame(
+        for frame: CGRect,
+        within visibleFrame: CGRect,
+        playlist: PlaylistMeasurement? = nil,
+        manualHeight: CGFloat? = nil
+    ) -> CGRect {
         guard !visibleFrame.isNull, !visibleFrame.isEmpty else { return frame }
 
         var target = frame
+        if let playlist, playlist.viewportHeight > 0 {
+            // Round outward so a fractional toolbar height never clips the last row.
+            let fixedHeight = ceil(max(0, frame.height - playlist.viewportHeight))
+            let top = min(frame.maxY, visibleFrame.maxY)
+            let preferred = manualHeight ?? (top - visibleFrame.minY)
+            let minimum = fixedHeight + playlist.rowHeight
+            let maximum = fixedHeight + playlist.contentHeight
+            target.size.height = max(minimum, min(preferred, maximum))
+            target.origin.y = top - target.height
+        }
         target.size.height = min(target.size.height, visibleFrame.height)
         target.origin.x = min(max(target.origin.x, visibleFrame.minX), max(visibleFrame.minX, visibleFrame.maxX - target.width))
         target.origin.y = min(max(target.origin.y, visibleFrame.minY), visibleFrame.maxY - target.height)
@@ -19,156 +44,87 @@ nonisolated enum WindowScreenFitting {
     }
 }
 
-/// Measure the actual scroll viewport after AppKit has finished layout. The
-/// remaining window height includes the title bar, header and transport.
-struct PlaylistHeightReader: NSViewRepresentable {
-    let onChange: (CGFloat) -> Void
+private struct WindowScreenFittingModifier: NSViewRepresentable {
+    let playlist: PlaylistMeasurement?
 
-    func makeNSView(context: Context) -> Reader {
-        let view = Reader()
-        view.onChange = onChange
-        return view
+    func makeNSView(context: Context) -> ObserverView { ObserverView() }
+
+    func updateNSView(_ view: ObserverView, context: Context) {
+        view.playlist = playlist
     }
 
-    func updateNSView(_ view: Reader, context: Context) {
-        view.onChange = onChange
-    }
-
-    final class Reader: NSView {
-        var onChange: ((CGFloat) -> Void)?
+    final class ObserverView: NSView {
+        var playlist: PlaylistMeasurement? {
+            didSet {
+                if oldValue != playlist { scheduleFit() }
+            }
+        }
+        private var manualHeight: CGFloat?
         private var scheduled = false
-        private var lastSpace: CGFloat?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
-            center.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
-            center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: nil)
-            center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
-            guard let window else { return }
-            for name in [NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification] {
-                center.addObserver(self, selector: #selector(scheduleMeasurement), name: name, object: window)
+            let fitNotifications = [NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
+                                    NSWindow.didChangeOcclusionStateNotification]
+            for name in fitNotifications {
+                center.removeObserver(self, name: name, object: nil)
             }
-            center.addObserver(self, selector: #selector(scheduleMeasurement),
+            center.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
+            center.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
+            center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            manualHeight = nil
+            guard let window else { return }
+            for name in fitNotifications {
+                center.addObserver(self, selector: #selector(scheduleFit), name: name, object: window)
+            }
+            center.addObserver(self, selector: #selector(windowWillClose),
+                               name: NSWindow.willCloseNotification, object: window)
+            center.addObserver(self, selector: #selector(endLiveResize),
+                               name: NSWindow.didEndLiveResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(scheduleFit),
                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-            scheduleMeasurement()
+            scheduleFit()
         }
 
-        override func setFrameSize(_ newSize: NSSize) {
-            super.setFrameSize(newSize)
-            scheduleMeasurement()
+        // SwiftUI can reuse the same NSWindow when the player is reopened.
+        @objc private func windowWillClose() {
+            manualHeight = nil
+            scheduleFit()
         }
 
-        @objc private func scheduleMeasurement() {
+        @objc private func endLiveResize() {
+            if playlist != nil { manualHeight = window?.frame.height }
+            scheduleFit()
+        }
+
+        @objc private func scheduleFit() {
             guard !scheduled else { return }
             scheduled = true
+            // Coalesce layout and screen notifications. Never resize from inside SwiftUI layout.
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.scheduled = false
-                guard let window = self.window, self.bounds.height > 0,
+                guard let window = self.window, !window.inLiveResize,
+                      !window.styleMask.contains(.fullScreen),
                       let screen = window.screen ?? NSScreen.main else { return }
-                let space = WindowScreenFitting.playlistSpace(
-                    windowHeight: window.frame.height,
-                    viewportHeight: self.bounds.height,
-                    visibleHeight: screen.visibleFrame.height
+                let frame = window.frame
+                let target = WindowScreenFitting.fittedFrame(
+                    for: frame, within: screen.visibleFrame, playlist: self.playlist, manualHeight: self.manualHeight
                 )
-                guard space != self.lastSpace else { return }
-                self.lastSpace = space
-                self.onChange?(space)
+                guard abs(target.minX - frame.minX) > 0.5
+                    || abs(target.minY - frame.minY) > 0.5
+                    || abs(target.height - frame.height) > 0.5 else { return }
+                window.setFrame(target, display: true)
             }
-        }
-    }
-}
-
-private struct WindowScreenFittingModifier: NSViewRepresentable {
-    func makeNSView(context: Context) -> ObserverView { ObserverView() }
-    func updateNSView(_ nsView: ObserverView, context: Context) {}
-
-    final class ObserverView: NSView {
-        private var lastWindowSize: CGSize = .zero
-        private var isFitting = false
-        private var pendingFitWorkItem: DispatchWorkItem?
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            pendingFitWorkItem?.cancel()
-            pendingFitWorkItem = nil
-            if let oldWindow = window {
-                NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: oldWindow)
-                NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: oldWindow)
-            }
-            super.viewWillMove(toWindow: newWindow)
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            lastWindowSize = .zero
-            windowDidResize()
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(windowDidResize),
-                name: NSWindow.didResizeNotification,
-                object: window
-            )
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(windowDidChangeScreen),
-                name: NSWindow.didChangeScreenNotification,
-                object: window
-            )
-        }
-
-        @objc private func windowDidChangeScreen() {
-            lastWindowSize = .zero
-            windowDidResize()
-        }
-
-        @objc private func windowDidResize() {
-            guard !isFitting, let window else { return }
-            let currentSize = window.frame.size
-            guard abs(currentSize.width - lastWindowSize.width) > 0.5
-                || abs(currentSize.height - lastWindowSize.height) > 0.5 else { return }
-
-            lastWindowSize = currentSize
-            pendingFitWorkItem?.cancel()
-
-            let workItem = DispatchWorkItem { [weak self, weak window] in
-                guard let self, !self.isFitting, let window,
-                      let screen = window.screen ?? NSScreen.main else { return }
-                self.pendingFitWorkItem = nil
-
-                let target = WindowScreenFitting.fittedFrame(for: window.frame, within: screen.visibleFrame)
-                guard abs(target.minX - window.frame.minX) > 0.5
-                    || abs(target.minY - window.frame.minY) > 0.5
-                    || abs(target.height - window.frame.height) > 0.5 else { return }
-
-                // Use non-blocking `NSAnimationContext` instead of `setFrame(_:display:animate: true)`:
-                // `animate: true` pumps a nested modal run loop synchronously, which lets
-                // intermediate resize notifications and SwiftUI updates re-enter AppKit layout.
-                self.isFitting = true
-                self.lastWindowSize = target.size
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.2
-                    window.animator().setFrame(target, display: true)
-                }, completionHandler: { [weak self, weak window] in
-                    Task { @MainActor in
-                        guard let self else { return }
-                        if let window {
-                            self.lastWindowSize = window.frame.size
-                        }
-                        self.isFitting = false
-                    }
-                })
-            }
-
-            pendingFitWorkItem = workItem
-            DispatchQueue.main.async(execute: workItem)
         }
     }
 }
 
 extension View {
     func fitWindowToScreenOnResize() -> some View {
-        background(WindowScreenFittingModifier())
+        backgroundPreferenceValue(PlaylistMeasurementKey.self) { playlist in
+            WindowScreenFittingModifier(playlist: playlist)
+        }
     }
 }
