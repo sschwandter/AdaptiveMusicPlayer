@@ -19,6 +19,14 @@ struct AdaptiveMusicPlayerApp: App {
     @State private var startupFolderStore: StartupFolderStore
     @State private var player: AudioPlayer
 
+    private let updates: SoftwareUpdates? = {
+        #if DEBUG
+        // Avoid update prompts and replacing a development build during tests.
+        guard ProcessInfo.processInfo.arguments.contains("-EnableSparkle") else { return nil }
+        #endif
+        return SoftwareUpdates()
+    }()
+
     init() {
         let store = StartupFolderStore()
         let player = AudioPlayer(startupFolderStore: store)
@@ -39,6 +47,9 @@ struct AdaptiveMusicPlayerApp: App {
         .defaultWindowPlacement { content, context in WindowPlacement(size: content.sizeThatFits(.unspecified)) }
         .windowStyle(.automatic)
         .commands {
+            if let updates {
+                UpdateCommands(updates: updates)
+            }
             PlaybackCommands(player: player)
         }
 

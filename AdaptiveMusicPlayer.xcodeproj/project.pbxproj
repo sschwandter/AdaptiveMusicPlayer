@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A00000000000000000000040 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A00000000000000000000041 /* Sparkle */; };
 		A0000000000000000000000C /* AdaptiveMusicPlayerCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000002 /* AdaptiveMusicPlayerCore.framework */; };
 		A0000000000000000000000E /* AdaptiveMusicPlayerCore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000002 /* AdaptiveMusicPlayerCore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A00000000000000000000011 /* AdaptiveMusicPlayerCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000002 /* AdaptiveMusicPlayerCore.framework */; };
@@ -69,6 +70,11 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		A00000000000000000000043 /* Configuration */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Configuration;
+			sourceTree = "<group>";
+		};
 		A00000000000000000000022 /* AdaptiveMusicPlayerCore */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = AdaptiveMusicPlayerCore;
@@ -109,6 +115,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A0000000000000000000000C /* AdaptiveMusicPlayerCore.framework in Frameworks */,
+				A00000000000000000000040 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -149,6 +156,7 @@
 				A00000000000000000000022 /* AdaptiveMusicPlayerCore */,
 				F8C938C52EA40C9F00E18E93 /* AdaptiveMusicPlayerTests */,
 				F8C938CF2EA40C9F00E18E93 /* AdaptiveMusicPlayerUITests */,
+				A00000000000000000000043 /* Configuration */,
 				A00000000000000000000035 /* Docs */,
 				F8C938B62EA40C9E00E18E93 /* Products */,
 			);
@@ -210,6 +218,7 @@
 			);
 			name = AdaptiveMusicPlayer;
 			packageProductDependencies = (
+				A00000000000000000000041 /* Sparkle */,
 			);
 			productName = AdaptiveMusicPlayer;
 			productReference = F8C938B52EA40C9E00E18E93 /* AdaptiveMusicPlayer.app */;
@@ -298,6 +307,7 @@
 			mainGroup = F8C938AC2EA40C9E00E18E93;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				A00000000000000000000042 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F8C938B62EA40C9E00E18E93 /* Products */;
@@ -613,6 +623,7 @@
 					TODO.md,
 				);
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Adaptive Music Player";
 				INFOPLIST_KEY_CFBundleName = "Adaptive Music Player";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -654,6 +665,7 @@
 					TODO.md,
 				);
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Configuration/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Adaptive Music Player";
 				INFOPLIST_KEY_CFBundleName = "Adaptive Music Player";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
@@ -807,6 +819,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		A00000000000000000000042 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A00000000000000000000041 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A00000000000000000000042 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = F8C938AD2EA40C9E00E18E93 /* Project object */;
 }

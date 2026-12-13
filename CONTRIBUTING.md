@@ -40,6 +40,22 @@ Review snapshots preserve the original findings. Track current work in GitHub Is
 - Releases are created from `main` with `release-please` plus the GitHub release jobs; do not create release tags manually.
 - For review expectations, see `docs/REVIEW-GUIDELINES.md`.
 
+## Sparkle updates
+
+Release builds use Sparkle 2. Debug builds skip the updater unless you add `-EnableSparkle` to the scheme's launch arguments. Add `-SUEnableAutomaticChecks NO` to test the menu without scheduled checks. The player uses Sparkle's installer and downloader XPC services inside its sandbox.
+
+CI builds a local Release app and runs `DERIVED_DATA_PATH=.build/DerivedData bash tools/ci/test_appcast.sh`. This tests feed generation and rejects a mismatched key using a temporary copy and disposable credentials. When upgrading Sparkle, refresh `AdaptiveMusicPlayer/Sparkle-LICENSE.txt` from the package artifact's `LICENSE`.
+
+The signed release job uses the private Ed25519 key in the `SPARKLE_PRIVATE_KEY` Actions secret. Its matching public key is in `Configuration/Info.plist`. The original key is stored in the maintainer’s login Keychain under the account `at.schwandter.AdaptiveMusicPlayer`. This command prints the public key after resolving packages in the CI build directory.
+
+```sh
+.build/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys --account at.schwandter.AdaptiveMusicPlayer -p
+```
+
+Keep an encrypted backup of the original key. Never commit or log it. Existing installations require the original signature to accept a ZIP update. See [Sparkle's signing guidance](https://sparkle-project.org/documentation/#3-segue-for-security-concerns) before changing any keys.
+
+The release job signs the final stapled ZIP, verifies both signatures, then uploads the ZIP followed by `appcast.xml`. The [latest feed](https://github.com/sschwandter/AdaptiveMusicPlayer/releases/latest/download/appcast.xml) can be unavailable between release creation and upload. After publication, check the feed from the previous Sparkle-enabled release and verify that the app relaunches with the expected version. If an upload failed, recover the matching files from that run’s artifact. Changing either file invalidates its signature.
+
 ## Recovering a blocked release
 
 If the release SHA is missing or differs from the tested commit, CI stops before signing or uploading. It also checks the actual tag checkout before installing signing credentials. Leave the release, tag and existing assets in place while investigating.

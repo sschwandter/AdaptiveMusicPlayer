@@ -20,6 +20,7 @@ jobs:
     env:
       APP_NAME: AdaptiveMusicPlayer
       BUILD_CONFIGURATION: Release
+      DERIVED_DATA_PATH: .build/DerivedData
       ARCHIVE_PATH: .build/ReleaseArchive/AdaptiveMusicPlayer.xcarchive
       EXPORT_PATH: .build/ReleaseExport
       RELEASE_TAG: ${{ inputs.tag_name }}
@@ -75,14 +76,22 @@ jobs:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
         run: bash tools/ci/notarize_release.sh
 
-      - name: Upload signed app artifact
+      - name: Sign the stapled ZIP and generate the Sparkle feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash tools/ci/generate_appcast.sh
+
+      - name: Upload signed app and feed artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.APP_NAME }}-signed-macOS-${{ env.RELEASE_TAG }}
-          path: ${{ env.RELEASE_ZIP }}
+          path: |
+            ${{ env.RELEASE_ZIP }}
+            appcast.xml
 
-      - name: Upload signed app to release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          files: ${{ env.RELEASE_ZIP }}
+      - name: Publish the archive before its feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$RELEASE_TAG" "$RELEASE_ZIP"
+          gh release upload "$RELEASE_TAG" appcast.xml
