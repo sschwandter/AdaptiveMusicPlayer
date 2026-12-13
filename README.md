@@ -4,6 +4,12 @@ Adaptive Music Player is a macOS audio player focused on sample-rate-aware playb
 
 Download the current release from [Latest release](https://github.com/sschwandter/AdaptiveMusicPlayer/releases/latest) and choose the packaged app asset from the release page.
 
+## Updates
+
+Unzip the app and move it to Applications. If your version has no **Check for Updates…** command, install the first release with Sparkle manually.
+
+On the second launch, Sparkle asks whether it may check for updates automatically. Choose **Adaptive Music Player → Automatic Updates** to change that choice or enable automatic downloads and installation. Choose **Check for Updates…** in the same app menu to check immediately, even when automatic checks are off.
+
 ![Adaptive Music Player screenshot](docs/screenshots/app-screenshot.png)
 
 Technical details: [Architecture notes](docs/ARCHITECTURE.md)
@@ -60,7 +66,7 @@ For the authoritative contributor-focused walkthrough of both targets, see [docs
 Releases are managed with `release-please` and GitHub Actions.
 
 - Pushes to `main` update or create a release PR based on Conventional Commits after CI passes.
-- When the release PR lands and CI passes for that merge commit, the release jobs create the tag, sign and notarize the app, and upload the packaged build to the GitHub release.
+- When the release PR lands and CI passes for that merge commit, the release jobs create the tag, sign and notarize the app, then publish the signed ZIP and Sparkle update feed to the GitHub release.
 
 Examples:
 

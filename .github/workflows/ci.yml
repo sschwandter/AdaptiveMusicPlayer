@@ -45,6 +45,17 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             test
 
+      - name: Test Sparkle update signing with a temporary key
+        run: |
+          xcodebuild \
+            -scheme "$APP_NAME" \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA_PATH" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- build
+          bash tools/ci/test_appcast.sh
+
       - name: Upload test result bundle
         if: always()
         uses: actions/upload-artifact@v4

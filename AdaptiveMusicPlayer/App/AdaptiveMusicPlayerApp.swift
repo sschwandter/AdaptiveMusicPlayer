@@ -17,6 +17,13 @@ struct AdaptiveMusicPlayerApp: App {
     // Owned by the app, not the window, so playback continues when the last
     // window closes and a reopened window rebinds to the live session state.
     @State private var player = AudioPlayer()
+    private let updates: SoftwareUpdates? = {
+        #if DEBUG
+        // Avoid update prompts and replacing a development build during tests.
+        guard ProcessInfo.processInfo.arguments.contains("-EnableSparkle") else { return nil }
+        #endif
+        return SoftwareUpdates()
+    }()
 
     var body: some Scene {
         Window("Adaptive Music Player", id: "player") {
@@ -27,6 +34,9 @@ struct AdaptiveMusicPlayerApp: App {
         .defaultWindowPlacement { content, context in WindowPlacement(size: content.sizeThatFits(.unspecified)) }
         .windowStyle(.automatic)
         .commands {
+            if let updates {
+                UpdateCommands(updates: updates)
+            }
             PlaybackCommands(player: player)
         }
     }
