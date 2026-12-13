@@ -71,6 +71,14 @@ UI-free, AppKit-free playback framework (nonisolated by default; specific types 
 - `Show in Finder` (`⇧⌘R`) and the `Playback` menu bind directly to the app-scoped `AudioPlayer`. Menus and transport controls share `PlaybackCommandCapabilities`, which changes only when availability or the toggle action changes. Progress ticks do not rebuild the menus.
 - Space and the main transport button both use the same toggle action. During startup they cancel the pending start. Stop (`⌘.`) also cancels a scan or file load.
 
+### Playlist window sizing
+
+Opening a folder or dropping multiple files grows the window downward from its current top edge. A short playlist shows all its rows. A longer one uses the space down to the bottom of the current screen’s visible frame, leaving room for the Dock. The remaining rows scroll. If even the controls and one row cannot fit below the title bar, the window moves up as needed.
+
+The playlist reports its viewport height and the space its rows need. Window fitting subtracts the viewport from the current window height to account for the title bar, header and controls. It recalculates after layout, display changes and changes to the usable screen area. Track titles and playback progress do not drive sizing.
+
+Dragging a window edge chooses a height for that window. Shorter playlists and smaller displays can temporarily reduce it. A longer playlist restores the chosen height when space permits. Closing and reopening the window returns to automatic sizing.
+
 ## Async Transitions & Commit Model
 
 `PlaybackController` serializes all loads and playback starts through a **single replaceable transition slot** (`activeTransitionTask` + monotonic `transitionGeneration`):

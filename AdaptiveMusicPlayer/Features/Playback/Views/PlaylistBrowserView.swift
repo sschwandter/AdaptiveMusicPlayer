@@ -5,12 +5,10 @@ struct PlaylistBrowserView: View {
         static let cardPadding: CGFloat = 20
         static let trackSpacing: CGFloat = 8
         static let rowMinHeight: CGFloat = 56
-        static let maxVisibleRowCount: Int = 5
     }
 
     let playlist: PlaylistBrowserPresentation
     let isPlaying: Bool
-    @State private var availableHeight: CGFloat = .infinity
     let onCommand: (PlaybackCommand) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -34,9 +32,7 @@ struct PlaylistBrowserView: View {
                 }
             }
 
-            let height = Self.minimumHeight(trackCount: playlist.tracks.count, available: availableHeight)
-            // Allow a taller window only when there are more rows to show.
-            let maximum = min(Self.rowsHeight(playlist.tracks.count), availableHeight)
+            let contentHeight = Self.rowsHeight(playlist.tracks.count)
             ScrollView {
                 LazyVStack(spacing: LayoutMetrics.trackSpacing) {
                     ForEach(playlist.tracks) { track in
@@ -45,8 +41,22 @@ struct PlaylistBrowserView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .frame(minHeight: height, idealHeight: height, maxHeight: max(height, maximum))
-            .background(PlaylistHeightReader { availableHeight = $0 })
+            // Allow the window to round up to a whole point without SwiftUI
+            // immediately shrinking it back to the fractional content height.
+            .frame(
+                minHeight: LayoutMetrics.rowMinHeight,
+                idealHeight: LayoutMetrics.rowMinHeight,
+                maxHeight: contentHeight + 1
+            )
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: PlaylistMeasurementKey.self, value: PlaylistMeasurement(
+                        viewportHeight: geometry.size.height,
+                        contentHeight: contentHeight,
+                        rowHeight: LayoutMetrics.rowMinHeight
+                    ))
+                }
+            }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
         }
@@ -107,11 +117,6 @@ struct PlaylistBrowserView: View {
                 }
             }
         }
-    }
-
-    static func minimumHeight(trackCount: Int, available: CGFloat) -> CGFloat {
-        let preferred = rowsHeight(min(trackCount, LayoutMetrics.maxVisibleRowCount))
-        return max(LayoutMetrics.rowMinHeight, min(preferred, available))
     }
 
     private static func rowsHeight(_ count: Int) -> CGFloat {
