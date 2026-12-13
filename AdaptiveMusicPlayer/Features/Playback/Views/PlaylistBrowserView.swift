@@ -35,6 +35,8 @@ struct PlaylistBrowserView: View {
             }
 
             let height = Self.minimumHeight(trackCount: playlist.tracks.count, available: availableHeight)
+            // Allow a taller window only when there are more rows to show.
+            let maximum = min(Self.rowsHeight(playlist.tracks.count), availableHeight)
             ScrollView {
                 LazyVStack(spacing: LayoutMetrics.trackSpacing) {
                     ForEach(playlist.tracks) { track in
@@ -43,7 +45,7 @@ struct PlaylistBrowserView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            .frame(minHeight: height, idealHeight: height, maxHeight: max(height, availableHeight))
+            .frame(minHeight: height, idealHeight: height, maxHeight: max(height, maximum))
             .background(PlaylistHeightReader { availableHeight = $0 })
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
@@ -108,14 +110,13 @@ struct PlaylistBrowserView: View {
     }
 
     static func minimumHeight(trackCount: Int, available: CGFloat) -> CGFloat {
-        let visibleTrackCount = min(
-            max(trackCount, 1),
-            LayoutMetrics.maxVisibleRowCount
-        )
-        let spacingCount = max(visibleTrackCount - 1, 0)
-
-        let preferred = CGFloat(visibleTrackCount) * LayoutMetrics.rowMinHeight
-            + CGFloat(spacingCount) * LayoutMetrics.trackSpacing
+        let preferred = rowsHeight(min(trackCount, LayoutMetrics.maxVisibleRowCount))
         return max(LayoutMetrics.rowMinHeight, min(preferred, available))
+    }
+
+    private static func rowsHeight(_ count: Int) -> CGFloat {
+        let rows = max(count, 1)
+        return CGFloat(rows) * LayoutMetrics.rowMinHeight
+            + CGFloat(rows - 1) * LayoutMetrics.trackSpacing
     }
 }

@@ -1,10 +1,44 @@
 import SwiftUI
 import Testing
+@testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
 
 @Suite("WindowScreenFitting Tests")
 struct WindowScreenFittingTests {
     private let visibleFrame = CGRect(x: 0, y: 70, width: 1440, height: 830)
+
+    @MainActor
+    @Test("Replacing a long playlist releases the extra window height")
+    func shortPlaylistAfterLongPlaylist() async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let files = (1...10).map { folder.appending(path: "\($0).wav") }
+        for file in files { try TemporaryFolder.writeWaveFile(at: file) }
+        let player = AudioPlayer(
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: StubAudioPlayer.make),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            hardwareObserver: StubAudioHardwareObserver(),
+            hardwareInfoProvider: StubAudioHardwareInfoProvider(),
+            trackLoader: StubTrackLoader(sampleRate: 44_100)
+        )
+        defer { player.send(.stop) }
+        let host = NSHostingController(rootView: ContentView(player: player))
+        func height(_ count: Int, proposed: CGFloat = 0) async throws -> CGFloat {
+            player.send(.loadDroppedItems(urls: Array(files.prefix(count))))
+            await player.waitForCurrentLoad()
+            await player.waitForPlaylistTitleLoading()
+            try #require(player.contentViewState.playlist.tracks.count == count)
+            return host.sizeThatFits(in: CGSize(width: 520, height: proposed)).height
+        }
+
+        let short = try await height(2)
+        let long = try await height(10)
+        try #require(long > short)
+        let replacement = try await height(2, proposed: long)
+        #expect(abs(replacement - short) < 1)
+        let restored = try await height(10, proposed: replacement)
+        #expect(abs(restored - long) < 1)
+    }
 
     @MainActor
     @Test("The scroll view requests only five rows when sizing a long playlist")
