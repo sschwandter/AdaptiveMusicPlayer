@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.10.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.3...AdaptiveMusicPlayer-v0.10.0) (2026-12-13)
+
+
+### Features
+
+* grow the playlist window to the usable screen edge ([943ed62](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/943ed62ce268cfb4cdf99ecaae1ea5b7caaeaf81))
+* grow the playlist window to the usable screen edge ([474cd77](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/474cd777d95e70a9485a4f32e43fd63ebb6e4a18))
+
+
+### Bug Fixes
+
+* cancel playlist filtering, path resolution and sorting promptly ([6ee75ff](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/6ee75ff65425deaf6466d5ecaebe2883c54e9fef))
+* cancel playlist filtering, path resolution and sorting promptly ([ad39687](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/ad39687772eeb6dba7185b86336d5c4cf8f342e8))
+* distinguish playback startup errors from file loading failures ([67db28b](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/67db28b80d48d80d938decc64a3f96cd7580268b))
+* distinguish playback startup errors from file loading failures ([840c8f6](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/840c8f60039b65ffb5e6abe0b6c045765cd1b6f3))
+* keep sample rate help accurate and close mismatches distinct ([cfbe4ba](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/cfbe4ba68cd2337b3978dd746d59d5cdefaafbad))
+* keep sample rate help accurate and close mismatches distinct ([63e6bf4](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/63e6bf4cb38e5fb55661ad6ea3b20831eff8a34e))
+* refresh playlist metadata on explicit reopen ([0dab845](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/0dab845a7e16029b38b8107135faebd4e695487d))
+* refresh playlist metadata on explicit reopen ([18d6245](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/18d62454f32684d971f37a2034ee0687810ea075))
+* shrink the player window when a shorter playlist replaces a long one ([1b82e50](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/1b82e5061166ee84d4db5be72d0f5700fa277ea5))
+* shrink the player window when a shorter playlist replaces a long one ([c87a84a](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/c87a84aa6a571e5b0b871d687d2532974db2ac51))
+* start folder and drop imports at the first playable track ([90bab02](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/90bab0266dcac9029da980b13f2f335b80872841))
+
+
+### Performance Improvements
+
+* update cached playlist rows as metadata arrives ([99f5c06](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/99f5c062dc91c04564b5dcfacf8aa413b40d9fb5))
+* update cached playlist rows as metadata arrives ([5a18dcb](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/5a18dcbf519d9b4e47ccf343b4c78dc5a3d1a729))
+
 ## [0.9.3](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.2...AdaptiveMusicPlayer-v0.9.3) (2026-12-12)
 
 
