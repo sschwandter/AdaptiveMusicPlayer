@@ -109,7 +109,7 @@ final class PlaybackStateStore {
                 hardwareDeviceName: hardwareDeviceName,
                 supportedHardwareSampleRates: supportedHardwareSampleRates,
                 supportedHardwareSampleRateRanges: supportedHardwareSampleRateRanges,
-                errorMessage: errorMessage,
+                error: lastError,
                 isPlaying: isPlaying,
                 isAttemptingPlaybackStart: isAttemptingPlaybackStart
             )

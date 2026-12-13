@@ -28,6 +28,7 @@ struct SampleRateBannerView: View {
                     Text(detail)
                         .font(.callout.weight(.semibold))
                         .monospacedDigit()
+                        .lineLimit(banner.style == .error ? 2 : nil)
                 }
             }
 

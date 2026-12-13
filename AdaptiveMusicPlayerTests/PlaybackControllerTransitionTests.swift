@@ -207,6 +207,8 @@ struct PlaybackControllerTransitionTests {
         )
         player.send(.reportFileSelectionError("Permission denied"))
         #expect(player.contentViewState.sampleRateBanner.style == .error)
+        #expect(player.contentViewState.sampleRateBanner.title == "Couldn’t Load Audio")
+        #expect(player.contentViewState.sampleRateBanner.detail == "Permission denied")
         #expect(player.contentViewState.sampleRateBanner.helpText.contains("Permission denied"))
         #expect(!player.contentViewState.isLoading)
         #expect(!player.commandCapabilities.canTogglePlayPause)
