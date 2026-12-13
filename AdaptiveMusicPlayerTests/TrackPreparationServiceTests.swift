@@ -8,6 +8,25 @@ import Foundation
 @MainActor
 struct TrackPreparationServiceTests {
 
+    @Test("Remembered track lookup resolves the root once and stops at cancellation")
+    func cancelRememberedTrackLookup() async throws {
+        let root = URL(fileURLWithPath: "/tmp/Music", isDirectory: true)
+        let tracks = (0..<1_000).map { root.appending(path: "\($0).wav") }
+        let worker = Task.detached {
+            var visited: [URL] = []
+            do {
+                _ = try FolderRelativePath.firstIndex(of: "999.wav", in: tracks, inside: root) { url in
+                    visited.append(url)
+                    if url == tracks[2] { withUnsafeCurrentTask { $0?.cancel() } }
+                    return url.path
+                }
+                Issue.record("Expected cancellation during remembered track lookup")
+            } catch is CancellationError {}
+            return visited
+        }
+        #expect(try await worker.value == [root, tracks[0], tracks[1], tracks[2]])
+    }
+
     @Test("Folder scanning runs off the main thread")
     func folderScanRunsOffMainThread() async throws {
         let rootFolder = try TemporaryFolder.make()

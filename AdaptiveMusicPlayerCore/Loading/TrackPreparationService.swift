@@ -3,7 +3,7 @@ import Foundation
 /// Input describing what the user asked to load.
 public enum TrackLoadSource: Sendable {
     case file(URL)
-    case folder(URL)
+    case folder(URL, preferredTrackRelativePath: String? = nil)
     case droppedItems([URL])
     case playlistTrack(ScopedPlaylist)
 
@@ -68,9 +68,12 @@ public struct TrackPreparationService: TrackPreparing {
         case .playlistTrack(let scopedPlaylist):
             return scopedPlaylist
 
-        case .folder(let url):
+        case .folder(let url, let preferredTrackRelativePath):
             return try await runOffMainActor {
-                try await resolveFolderPlaylist(at: url)
+                try await resolveFolderPlaylist(
+                    at: url,
+                    preferredTrackRelativePath: preferredTrackRelativePath
+                )
             }
 
         case .droppedItems(let urls):
@@ -187,19 +190,28 @@ public struct TrackPreparationService: TrackPreparing {
         return ResolvedTrackTitle(url: url, title: normalizedTitle)
     }
 
-    private func resolveFolderPlaylist(at url: URL) async throws -> ScopedPlaylist {
+    private func resolveFolderPlaylist(
+        at url: URL,
+        preferredTrackRelativePath: String? = nil
+    ) async throws -> ScopedPlaylist {
         try Task.checkCancellation()
 
         guard let folderAccess = ScopedFolderAccess(folderURL: url) else {
             throw PlaybackError.loadFailed("Cannot access folder")
         }
 
-        let tracks = try await folderScanner.scan(folderURL: url)
+        let tracks = try await folderScanner.scan(folderURL: folderAccess.directoryURL)
+        try Task.checkCancellation()
+
+        let startIndex = try preferredTrackRelativePath.flatMap {
+            try FolderRelativePath.firstIndex(of: $0, in: tracks, inside: url)
+        } ?? 0
         try Task.checkCancellation()
 
         guard let scopedPlaylist = ScopedPlaylist.folderPlaylist(
             tracks: tracks,
-            folderAccesses: [folderAccess]
+            folderAccesses: [folderAccess],
+            currentIndex: startIndex
         ) else {
             throw PlaybackError.loadFailed("No playable audio files were found in the selected folder.")
         }
@@ -234,7 +246,7 @@ public struct TrackPreparationService: TrackPreparing {
         var rawTracks: [URL] = []
         for folderAccess in folderAccesses {
             try Task.checkCancellation()
-            rawTracks += try await folderScanner.scan(folderURL: folderAccess.folderURL)
+            rawTracks += try await folderScanner.scan(folderURL: folderAccess.directoryURL)
         }
 
         for url in looseFiles {

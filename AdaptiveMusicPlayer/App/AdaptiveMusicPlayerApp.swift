@@ -16,7 +16,9 @@ struct AdaptiveMusicPlayerApp: App {
 
     // Owned by the app, not the window, so playback continues when the last
     // window closes and a reopened window rebinds to the live session state.
-    @State private var player = AudioPlayer()
+    @State private var startupFolderStore: StartupFolderStore
+    @State private var player: AudioPlayer
+
     private let updates: SoftwareUpdates? = {
         #if DEBUG
         // Avoid update prompts and replacing a development build during tests.
@@ -24,6 +26,17 @@ struct AdaptiveMusicPlayerApp: App {
         #endif
         return SoftwareUpdates()
     }()
+
+    init() {
+        let store = StartupFolderStore()
+        let player = AudioPlayer(startupFolderStore: store)
+        _startupFolderStore = State(initialValue: store)
+        _player = State(initialValue: player)
+
+        if !ProcessInfo.processInfo.arguments.contains("-skipStartupFolder") {
+            player.send(.loadStartupFolder)
+        }
+    }
 
     var body: some Scene {
         Window("Adaptive Music Player", id: "player") {
@@ -38,6 +51,10 @@ struct AdaptiveMusicPlayerApp: App {
                 UpdateCommands(updates: updates)
             }
             PlaybackCommands(player: player)
+        }
+
+        Settings {
+            SettingsView(store: startupFolderStore, player: player)
         }
     }
 }

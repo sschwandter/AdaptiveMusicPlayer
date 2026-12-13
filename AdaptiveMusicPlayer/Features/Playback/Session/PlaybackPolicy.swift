@@ -5,6 +5,7 @@ import Foundation
 enum PlaybackLoadTrigger: Equatable, Sendable {
     case openFile
     case openFolder
+    case startupFolder
     case dropItems
     case navigatePlaylist
     case selectPlaylistTrack
@@ -20,6 +21,8 @@ enum PlaybackPolicy {
         switch trigger {
         case .openFile, .openFolder, .dropItems, .navigatePlaylist, .trackFinished:
             return true
+        case .startupFolder:
+            return false
         case .selectPlaylistTrack:
             return hasActivePlaybackIntent
         }

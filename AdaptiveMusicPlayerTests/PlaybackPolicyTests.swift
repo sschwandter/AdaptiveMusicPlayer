@@ -21,6 +21,12 @@ struct PlaybackPolicyTests {
         #expect(PlaybackPolicy.shouldAutoplay(for: .selectPlaylistTrack, hasActivePlaybackIntent: true) == true)
     }
 
+    @Test("Startup folder load never autoplays")
+    func startupFolderNeverAutoplays() {
+        #expect(PlaybackPolicy.shouldAutoplay(for: .startupFolder, hasActivePlaybackIntent: false) == false)
+        #expect(PlaybackPolicy.shouldAutoplay(for: .startupFolder, hasActivePlaybackIntent: true) == false)
+    }
+
     @Test("Opening a single file auto-starts playback")
     func openFileAutoStarts() async {
         let players = RecordingPlayerFactory()

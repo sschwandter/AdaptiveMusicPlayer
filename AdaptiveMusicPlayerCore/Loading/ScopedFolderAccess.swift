@@ -7,6 +7,8 @@ import Foundation
 /// only calls `stopAccessing` when a security scope was actually acquired.
 public final class ScopedFolderAccess: @unchecked Sendable {
     public let folderURL: URL
+    /// Enumerate a selected directory symlink at its target, but release the original grant.
+    let directoryURL: URL
     private let usesSecurityScope: Bool
     private let stopAccessing: @Sendable (URL) -> Void
 
@@ -29,7 +31,9 @@ public final class ScopedFolderAccess: @unchecked Sendable {
         stopAccessing: @escaping @Sendable (URL) -> Void
     ) {
         let didStartScopedAccess = startAccessing(folderURL)
-        let isReadableDirectory = isReadableDirectory(folderURL)
+        let isLink = (try? folderURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let directoryURL = isLink ? folderURL.resolvingSymlinksInPath() : folderURL
+        let isReadableDirectory = isReadableDirectory(directoryURL)
 
         guard isReadableDirectory else {
             if didStartScopedAccess {
@@ -39,6 +43,7 @@ public final class ScopedFolderAccess: @unchecked Sendable {
         }
 
         self.folderURL = folderURL
+        self.directoryURL = directoryURL
         self.usesSecurityScope = didStartScopedAccess
         self.stopAccessing = stopAccessing
     }

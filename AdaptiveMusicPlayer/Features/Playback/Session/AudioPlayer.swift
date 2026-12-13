@@ -56,7 +56,8 @@ final class AudioPlayer {
         folderScanner: AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
         trackLoader: AudioTrackLoading = AudioTrackLoader(),
         titleReader: AudioTitleReading = AVAssetAudioTitleReader(),
-        finderItemRevealer: FinderItemRevealing = FinderItemRevealer()
+        finderItemRevealer: FinderItemRevealing = FinderItemRevealer(),
+        startupFolderStore: StartupFolderStore? = nil
     ) {
         let hardwareMonitor = AudioHardwareMonitor(
             stateStore: stateStore,
@@ -81,7 +82,8 @@ final class AudioPlayer {
             },
             revealInFinder: { url in
                 finderItemRevealer.revealItem(at: url)
-            }
+            },
+            startupFolderStore: startupFolderStore
         )
 
         hardwareMonitor.startObserving(initialRefresh: true)

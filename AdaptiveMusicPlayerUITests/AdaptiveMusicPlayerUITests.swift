@@ -9,6 +9,7 @@ final class AdaptiveMusicPlayerUITests: XCTestCase {
     @MainActor
     func testInitialWindowState() throws {
         let app = XCUIApplication()
+        app.launchArguments.append("-skipStartupFolder")
         app.launch()
 
         let window = app.windows.firstMatch
@@ -21,7 +22,7 @@ final class AdaptiveMusicPlayerUITests: XCTestCase {
     @MainActor
     func testUpdateCommandsRemainAvailableAfterClosingPlayer() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-EnableSparkle", "-SUEnableAutomaticChecks", "NO"]
+        app.launchArguments = ["-skipStartupFolder", "-EnableSparkle", "-SUEnableAutomaticChecks", "NO"]
         app.launch()
 
         let window = app.windows.firstMatch
