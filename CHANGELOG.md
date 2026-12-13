@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.1.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v1.0.0...AdaptiveMusicPlayer-v1.1.0) (2026-12-13)
+
+
+### Features
+
+* add configurable startup folder with remembered track ([000ec0f](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/000ec0f790d4da90ce4cde265646b0ba144745f9))
+* add signed automatic updates with Sparkle 2 ([f423dff](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/f423dff3a88d14b290c9d0b72063571a159da5a7))
+* add signed automatic updates with Sparkle 2 ([2d67d04](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/2d67d043eda3ce074517fd8cf2ad34d9c7eb8b96)), closes [#102](https://github.com/sschwandter/AdaptiveMusicPlayer/issues/102)
+
+
+### Bug Fixes
+
+* resolve startup bookmarks asynchronously and preserve active transitions ([19fd2ef](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/19fd2efe10a9d6bfb7ce3c0c052a8ca1da6f08e5))
+* restore the first playable track and preserve startup folder memory ([17823b2](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/17823b2672a1a93f60b498f69c40e98f20d0acf1))
+* use SwiftUI property bindings to avoid a Swift 6.3 compiler crash ([f7df733](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/f7df7334d167a912f5930d741a85cda176537886))
+
+
+### Performance Improvements
+
+* make remembered track lookup cancellable ([2374503](https://github.com/sschwandter/AdaptiveMusicPlayer/commit/237450350a763fba25ec2f7c231535edc692d564))
+
 ## [1.0.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.3...AdaptiveMusicPlayer-v1.0.0) (2026-12-13)
 
 ### Playlists
