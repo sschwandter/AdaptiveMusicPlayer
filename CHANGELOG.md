@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.3...AdaptiveMusicPlayer-v1.0.0) (2026-12-13)
+
+### Playlists
+
+* The player window grows to show as many tracks as fit above the Dock. Shorter playlists shrink to fit, and the window remembers your manual height until you close it. ([#98](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/98), [#94](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/94))
+* Opening a folder or dropping multiple files starts playback at the first playable track. Skipped tracks remain in the playlist for retry. ([#87](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/87))
+* Switching folders cancels the previous scan more promptly. Reopening a folder refreshes track titles, and large playlists update more efficiently as metadata arrives. ([#88](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/88), [#89](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/89), [#91](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/91))
+
+### Playback
+
+* Error messages distinguish a file that failed to load from playback that failed to start or stopped unexpectedly. The banner offers a next step and shows more detail on hover. ([#96](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/96))
+* The sample-rate banner distinguishes closely spaced rates and reports a match accurately even when playback is stopped. ([#92](https://github.com/sschwandter/AdaptiveMusicPlayer/pull/92))
+
 ## [0.9.3](https://github.com/sschwandter/AdaptiveMusicPlayer/compare/AdaptiveMusicPlayer-v0.9.2...AdaptiveMusicPlayer-v0.9.3) (2026-12-12)
 
 
