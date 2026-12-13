@@ -30,6 +30,8 @@ final class PlaybackController {
     private var transitionGeneration: UInt64 = 0
     private var activeTransitionAutoplays = false
 
+    // Bookmark lookup is independent of playback until it succeeds.
+    private var startupResolutionTask: Task<Void, Never>?
     private var activeStartupFolderURL: URL?
 
     init(
@@ -60,7 +62,7 @@ final class PlaybackController {
     }
 
     func waitForCurrentActivity() async {
-        while let task = activeTransitionTask {
+        while let task = startupResolutionTask ?? activeTransitionTask {
             await task.value
         }
     }
@@ -70,6 +72,7 @@ final class PlaybackController {
     }
 
     deinit {
+        startupResolutionTask?.cancel()
         activeTransitionTask?.cancel()
     }
 
@@ -133,19 +136,32 @@ final class PlaybackController {
     private func loadStartupFolder() {
         guard let startupFolderStore else { return }
 
-        switch startupFolderStore.resolveStartupFolder() {
-        case .notConfigured:
-            return
-        case .unavailable(let message):
-            dispatch(.failed(.loadFailed(message)))
-        case .resolved(let folderURL, let preferredTrackRelativePath):
-            startLoadTransition(
-                source: .folder(folderURL, preferredTrackRelativePath: preferredTrackRelativePath),
-                initialPhase: .scanningFolder,
-                importerDismissalDelay: .zero,
-                trigger: .startupFolder,
-                startupFolderURL: folderURL
-            )
+        startupResolutionTask?.cancel()
+        let revision = startupFolderStore.configurationRevision
+        startupResolutionTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            guard startupFolderStore.configurationRevision == revision else {
+                self?.startupResolutionTask = nil
+                return
+            }
+            let result = await startupFolderStore.resolveStartupFolder()
+            guard let self, !Task.isCancelled else { return }
+            self.startupResolutionTask = nil
+            guard startupFolderStore.configurationRevision == revision else { return }
+            switch result {
+            case .notConfigured:
+                return
+            case .unavailable(let message):
+                self.dispatch(.fileSelectionFailed(message))
+            case .resolved(let folderURL, let preferredTrackRelativePath):
+                self.startLoadTransition(
+                    source: .folder(folderURL, preferredTrackRelativePath: preferredTrackRelativePath),
+                    initialPhase: .scanningFolder,
+                    importerDismissalDelay: .zero,
+                    trigger: .startupFolder,
+                    startupFolderURL: folderURL
+                )
+            }
         }
     }
 
@@ -444,6 +460,8 @@ final class PlaybackController {
     }
 
     private func cancelActiveTransition() {
+        startupResolutionTask?.cancel()
+        startupResolutionTask = nil
         activeTransitionAutoplays = false
         guard activeTransitionTask != nil else { return }
         transitionGeneration &+= 1

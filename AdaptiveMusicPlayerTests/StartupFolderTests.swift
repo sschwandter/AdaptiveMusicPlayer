@@ -1,4 +1,5 @@
 import Testing
+import os
 import Foundation
 @testable import AdaptiveMusicPlayerCore
 @testable import AdaptiveMusicPlayer
@@ -23,6 +24,20 @@ private final class StubStartupFolderBookmarkCodec: StartupFolderBookmarkCoding,
         let decodedPath = String(decoding: data, as: UTF8.self)
         let url = resolvedURLOverride ?? URL(fileURLWithPath: decodedPath)
         return ResolvedStartupBookmark(url: url, isStale: isStaleOnResolve)
+    }
+}
+
+private struct HeldBookmarkCodec: StartupFolderBookmarkCoding {
+    let entered = OSAllocatedUnfairLock(initialState: false)
+    let release = DispatchSemaphore(value: 0)
+
+    func createBookmark(for url: URL) throws -> Data { Data(url.path.utf8) }
+
+    func resolveBookmark(_ data: Data) throws -> ResolvedStartupBookmark {
+        guard !Thread.isMainThread else { throw StubBookmarkError() }
+        entered.withLock { $0 = true }
+        guard release.wait(timeout: .now() + 5) == .success else { throw StubBookmarkError() }
+        return ResolvedStartupBookmark(url: URL(fileURLWithPath: String(decoding: data, as: UTF8.self)), isStale: true)
     }
 }
 
@@ -68,7 +83,7 @@ struct StartupFolderTests {
     }
 
     @Test("StartupFolderStore saves, resolves, refreshes stale bookmarks, and clears")
-    func storeSaveResolveAndClear() throws {
+    func storeSaveResolveAndClear() async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { cleanupDefaults(suiteName: suiteName) }
 
@@ -79,7 +94,7 @@ struct StartupFolderTests {
         let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec)
 
         #expect(store.hasConfiguredFolder == false)
-        #expect(store.resolveStartupFolder() == .notConfigured)
+        #expect(await store.resolveStartupFolder() == .notConfigured)
 
         try store.saveStartupFolder(root)
         #expect(store.hasConfiguredFolder == true)
@@ -87,13 +102,13 @@ struct StartupFolderTests {
         #expect(codec.createCount == 1)
 
         codec.isStaleOnResolve = true
-        let resolved = store.resolveStartupFolder()
+        let resolved = await store.resolveStartupFolder()
         #expect(resolved == .resolved(folderURL: URL(fileURLWithPath: root.path), preferredTrackRelativePath: nil))
         #expect(codec.createCount == 2)
 
         store.clearStartupFolder()
         #expect(store.hasConfiguredFolder == false)
-        #expect(store.resolveStartupFolder() == .notConfigured)
+        #expect(await store.resolveStartupFolder() == .notConfigured)
     }
 
     @Test("StartupFolderStore ignores active track updates for a different folder")
@@ -243,6 +258,102 @@ struct StartupFolderTests {
         #expect(player.contentViewState.playlistTrackPosition == (deleted ? "1 of 1" : "1 of 2"))
         #expect(player.contentViewState.sampleRateBanner.style != .error)
         #expect(player.contentViewState.isPlaying == false)
+    }
+
+    enum Replacement: CaseIterable { case stop, file, clear, change }
+
+    @Test("Late bookmark results cannot overwrite a newer request or setting", arguments: Replacement.allCases)
+    func supersededBookmark(_ replacement: Replacement) async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { cleanupDefaults(suiteName: suiteName) }
+        let root = try TemporaryFolder.make()
+        let other = try TemporaryFolder.make()
+        defer {
+            try? TemporaryFolder.remove(root)
+            try? TemporaryFolder.remove(other)
+        }
+        let external = other.appending(path: "external.wav")
+        try TemporaryFolder.writeWaveFile(at: root.appending(path: "startup.wav"))
+        try TemporaryFolder.writeWaveFile(at: external)
+        let codec = HeldBookmarkCodec()
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec)
+        try store.saveStartupFolder(root)
+        let player = makePlayer(store: store)
+        player.send(.loadStartupFolder)
+        try await waitUntil { codec.entered.withLock { $0 } }
+        let completion = Task.immediate { @MainActor in await player.waitForCurrentLoad() }
+        switch replacement {
+        case .stop: player.send(.stop)
+        case .file: player.send(.loadFile(url: external, importerDismissalDelay: .zero))
+        case .clear: store.clearStartupFolder()
+        case .change: try store.saveStartupFolder(other)
+        }
+        codec.release.signal()
+        await completion.value
+        #expect(player.contentViewState.hasLoadedFile == (replacement == .file))
+        if replacement == .file { #expect(player.contentViewState.currentTrackTitle == "external.wav") }
+        let expected = replacement == .clear ? nil : (replacement == .change ? other : root)
+        #expect(store.folderDisplayPath == expected?.standardizedFileURL.path)
+        let reopened = StartupFolderStore(userDefaults: defaults, bookmarkCodec: StubStartupFolderBookmarkCodec())
+        if let expected {
+            #expect(await reopened.resolveStartupFolder() == .resolved(
+                folderURL: URL(fileURLWithPath: expected.path), preferredTrackRelativePath: nil
+            ))
+        } else {
+            #expect(await reopened.resolveStartupFolder() == .notConfigured)
+        }
+    }
+
+    @Test("Unavailable Load Now preserves existing activity and cancellation controls",
+          arguments: [LoadingPresentationState.scanningFolder, .loadingTrack, .startingPlayback])
+    func unavailableDuringActivity(_ activity: LoadingPresentationState) async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { cleanupDefaults(suiteName: suiteName) }
+        let codec = StubStartupFolderBookmarkCodec()
+        codec.shouldFailResolve = true
+        let store = StartupFolderStore(userDefaults: defaults, bookmarkCodec: codec)
+        let folder = URL(fileURLWithPath: "/tmp/music")
+        try store.saveStartupFolder(folder)
+        let state = PlaybackStateStore()
+        let players = RecordingPlayerFactory()
+        var pending: CheckedContinuation<AudioDeviceInfo?, Never>?
+        let controller = PlaybackController(
+            stateStore: state,
+            engine: AudioPlaybackEngine(sampleRateManager: StubSampleRateManager(), makePlayer: players.makePlayer),
+            trackPreparer: TrackPreparationService(trackLoader: StubTrackLoader(sampleRate: 44_100)),
+            progressTracker: RecordingPlaybackProgressTracker(),
+            fetchHardwareInfo: {
+                guard state.isStartingPlayback else { return nil }
+                return await withCheckedContinuation { pending = $0 }
+            },
+            startupFolderStore: store
+        )
+        let track = folder.appending(path: "track.wav")
+        switch activity {
+        case .scanningFolder:
+            controller.send(.loadFolder(url: folder, importerDismissalDelay: .seconds(10)))
+        case .loadingTrack:
+            controller.send(.loadFile(url: track, importerDismissalDelay: .seconds(10)))
+        case .startingPlayback:
+            controller.send(.loadFile(url: track, importerDismissalDelay: .zero))
+            try await waitUntil { pending != nil }
+        case .idle: return
+        }
+        controller.send(.loadStartupFolder)
+        try await waitUntil { state.hasError }
+        #expect(state.sessionState.activity == activity)
+        #expect(state.commandCapabilities.canStopPlayback)
+        if activity == .startingPlayback {
+            #expect(state.commandCapabilities.toggleAction == .cancelStart)
+            controller.send(.togglePlayPause)
+        } else {
+            controller.send(.stop)
+        }
+        pending?.resume(returning: nil)
+        await controller.waitForCurrentActivity()
+        #expect(state.sessionState.activity == .idle)
+        #expect(!state.isPlaying)
+        #expect(players.playCount == 0)
     }
 
     @Test("Unavailable startup folder reports an error banner and leaves player empty")

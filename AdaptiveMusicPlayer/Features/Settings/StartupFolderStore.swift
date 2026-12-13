@@ -7,12 +7,12 @@ struct ResolvedStartupBookmark: Equatable, Sendable {
     let isStale: Bool
 }
 
-protocol StartupFolderBookmarkCoding: Sendable {
+nonisolated protocol StartupFolderBookmarkCoding: Sendable {
     func createBookmark(for url: URL) throws -> Data
     func resolveBookmark(_ data: Data) throws -> ResolvedStartupBookmark
 }
 
-struct SecurityScopedBookmarkCodec: StartupFolderBookmarkCoding {
+nonisolated struct SecurityScopedBookmarkCodec: StartupFolderBookmarkCoding {
     func createBookmark(for url: URL) throws -> Data {
         let didStartAccessing = url.startAccessingSecurityScopedResource()
         defer {
@@ -32,7 +32,7 @@ struct SecurityScopedBookmarkCodec: StartupFolderBookmarkCoding {
         var isStale = false
         let url = try URL(
             resolvingBookmarkData: data,
-            options: [.withSecurityScope],
+            options: [.withSecurityScope, .withoutUI, .withoutMounting],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         )
@@ -60,6 +60,7 @@ final class StartupFolderStore {
     private let userDefaults: UserDefaults
     private let bookmarkCodec: StartupFolderBookmarkCoding
 
+    @ObservationIgnored private(set) var configurationRevision: UInt64 = 0
     private(set) var folderDisplayPath: String?
     private(set) var lastPlayedTrackRelativePath: String?
 
@@ -85,6 +86,7 @@ final class StartupFolderStore {
         let bookmarkData = try bookmarkCodec.createBookmark(for: url)
         let displayPath = url.standardizedFileURL.path
 
+        configurationRevision &+= 1
         userDefaults.set(bookmarkData, forKey: StorageKeys.bookmarkData)
         userDefaults.set(displayPath, forKey: StorageKeys.displayPath)
         userDefaults.removeObject(forKey: StorageKeys.lastPlayedTrackRelativePath)
@@ -94,6 +96,7 @@ final class StartupFolderStore {
     }
 
     func clearStartupFolder() {
+        configurationRevision &+= 1
         userDefaults.removeObject(forKey: StorageKeys.bookmarkData)
         userDefaults.removeObject(forKey: StorageKeys.displayPath)
         userDefaults.removeObject(forKey: StorageKeys.lastPlayedTrackRelativePath)
@@ -102,16 +105,18 @@ final class StartupFolderStore {
         lastPlayedTrackRelativePath = nil
     }
 
-    func resolveStartupFolder() -> StartupFolderResolution {
+    func resolveStartupFolder() async -> StartupFolderResolution {
         guard let bookmarkData = userDefaults.data(forKey: StorageKeys.bookmarkData) else {
             return .notConfigured
         }
 
+        let revision = configurationRevision
         do {
-            let resolved = try bookmarkCodec.resolveBookmark(bookmarkData)
+            let (resolved, refreshedData) = try await Self.resolve(bookmarkData, using: bookmarkCodec)
+            guard !Task.isCancelled, configurationRevision == revision else { return .notConfigured }
 
-            if resolved.isStale {
-                refreshBookmarkIfPossible(for: resolved.url)
+            if let refreshedData {
+                userDefaults.set(refreshedData, forKey: StorageKeys.bookmarkData)
             }
 
             let resolvedDisplayPath = resolved.url.standardizedFileURL.path
@@ -125,6 +130,7 @@ final class StartupFolderStore {
                 preferredTrackRelativePath: lastPlayedTrackRelativePath
             )
         } catch {
+            guard !Task.isCancelled, configurationRevision == revision else { return .notConfigured }
             let folderLabel = folderName ?? "configured folder"
             return .unavailable(
                 message: "Startup folder \"\(folderLabel)\" could not be opened. Check Settings to update it."
@@ -155,8 +161,14 @@ final class StartupFolderStore {
         lastPlayedTrackRelativePath = nil
     }
 
-    private func refreshBookmarkIfPossible(for url: URL) {
-        guard let refreshedData = try? bookmarkCodec.createBookmark(for: url) else { return }
-        userDefaults.set(refreshedData, forKey: StorageKeys.bookmarkData)
+    @concurrent
+    private static func resolve(
+        _ data: Data, using codec: StartupFolderBookmarkCoding
+    ) async throws -> (ResolvedStartupBookmark, Data?) {
+        try Task.checkCancellation()
+        let resolved = try codec.resolveBookmark(data)
+        try Task.checkCancellation()
+        let refreshed = resolved.isStale ? try? codec.createBookmark(for: resolved.url) : nil
+        return (resolved, refreshed)
     }
 }
