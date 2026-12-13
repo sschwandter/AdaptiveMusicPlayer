@@ -165,23 +165,49 @@ struct SampleRatePresenterTests {
         #expect(output.statusDetail.contains("Supported rates: 44.1 kHz, 48 kHz."))
     }
 
-    @Test("Error state overrides banner and help text")
-    func errorState() {
+    @Test("A failed replacement shows the load reason even with a track and output present")
+    func loadError() {
         let output = presenter.build(
             from: SampleRatePresentationInput(
                 fileSampleRate: 96_000,
                 hardwareSampleRate: 44_100,
                 hardwareDeviceName: "Test Device",
                 supportedHardwareSampleRates: [44_100, 96_000],
-                errorMessage: "Playback failed",
+                error: .loadFailed("The file is unreadable."),
                 isPlaying: false,
                 isAttemptingPlaybackStart: false
             )
         )
 
-        #expect(output.banner.title == "Playback Error")
+        #expect(output.banner.title == "Couldn’t Load Audio")
         #expect(output.banner.style == .error)
-        #expect(output.banner.helpText == "Playback failed")
+        #expect(output.banner.detail == "The file is unreadable.")
+        #expect(output.banner.helpText == output.statusDetail)
+        #expect(output.statusDetail.contains("unreadable"))
+    }
+
+    @Test("Error guidance works without device information or a load reason")
+    func errorFallbacks() {
+        func present(_ error: PlaybackError) -> SampleRateBannerPresentation {
+            presenter.build(from: SampleRatePresentationInput(
+                fileSampleRate: 44_100,
+                hardwareSampleRate: 0,
+                hardwareDeviceName: "",
+                supportedHardwareSampleRates: [],
+                error: error,
+                isPlaying: false,
+                isAttemptingPlaybackStart: false
+            )).banner
+        }
+
+        let startup = present(.playbackStartFailed)
+        #expect(startup.title == "Couldn’t Start Playback")
+        #expect(startup.helpText.contains("Check your audio output"))
+        let load = present(.loadFailed("  "))
+        #expect(load.detail == "Check the file or folder and try again.")
+        let interrupted = present(.playbackInterrupted("Audio device disconnected"))
+        #expect(interrupted.title == "Playback Interrupted")
+        #expect(interrupted.helpText.contains("Audio device disconnected"))
     }
 
     @Test("Continuous hardware sample-rate ranges support non-standard and hi-res rates")

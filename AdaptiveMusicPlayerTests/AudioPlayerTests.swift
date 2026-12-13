@@ -615,7 +615,7 @@ struct AudioPlayerTests {
     }
 
     @Test("Playback start failure shows an error without leaving loading active")
-    func playbackStartFailureDoesNotLeaveLoadingStateActive() async {
+    func playbackStartFailureDoesNotLeaveLoadingStateActive() async throws {
         let failingPlayers = RecordingPlayerFactory(playResult: false)
         let player = AudioPlayer(
             engine: AudioPlaybackEngine(
@@ -633,8 +633,21 @@ struct AudioPlayerTests {
         #expect(player.contentViewState.hasLoadedFile)
         #expect(player.contentViewState.isLoading == false)
         #expect(player.contentViewState.isPlaying == false)
-        #expect(player.contentViewState.sampleRateBanner.style == .error)
+        let banner = player.contentViewState.sampleRateBanner
+        #expect(banner.style == .error)
+        #expect(banner.title == "Couldn’t Start Playback")
+        #expect(banner.detail == "Check your audio output, then press Play.")
+        #expect(banner.helpText.contains("Test Device"))
         #expect(player.contentViewState.currentTrackTitle == "failing.wav")
         #expect(player.contentViewState.duration == 1)
+
+        let installed = try #require(failingPlayers.latestPlayer)
+        installed.playResult = true
+        player.send(.togglePlayPause)
+        await player.waitForCurrentLoad()
+        #expect(installed.playCallCount == 2)
+        #expect(player.contentViewState.isPlaying)
+        #expect(player.contentViewState.sampleRateBanner.style == .matched)
+        player.send(.stop)
     }
 }

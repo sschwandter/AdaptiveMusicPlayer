@@ -7,7 +7,7 @@ struct SampleRatePresentationInput {
     let hardwareDeviceName: String
     let supportedHardwareSampleRates: [Double]
     let supportedHardwareSampleRateRanges: [SampleRateRange]
-    let errorMessage: String?
+    let error: PlaybackError?
     let isPlaying: Bool
     let isAttemptingPlaybackStart: Bool
 
@@ -17,7 +17,7 @@ struct SampleRatePresentationInput {
         hardwareDeviceName: String,
         supportedHardwareSampleRates: [Double],
         supportedHardwareSampleRateRanges: [SampleRateRange] = [],
-        errorMessage: String? = nil,
+        error: PlaybackError? = nil,
         isPlaying: Bool,
         isAttemptingPlaybackStart: Bool
     ) {
@@ -26,7 +26,7 @@ struct SampleRatePresentationInput {
         self.hardwareDeviceName = hardwareDeviceName
         self.supportedHardwareSampleRates = supportedHardwareSampleRates
         self.supportedHardwareSampleRateRanges = supportedHardwareSampleRateRanges
-        self.errorMessage = errorMessage
+        self.error = error
         self.isPlaying = isPlaying
         self.isAttemptingPlaybackStart = isAttemptingPlaybackStart
     }
@@ -47,6 +47,16 @@ struct SampleRatePresenter {
     func build(from input: SampleRatePresentationInput) -> SampleRatePresentationOutput {
         let hardwareDeviceDisplayName = hardwareDeviceDisplayName(for: input)
         let hasMismatch = hasSampleRateMismatch(for: input)
+        if let error = input.error {
+            let banner = errorBanner(for: error, outputName: input.hardwareDeviceName)
+            return SampleRatePresentationOutput(
+                hasMismatch: hasMismatch,
+                hardwareDeviceDisplayName: hardwareDeviceDisplayName,
+                banner: banner,
+                statusDetail: banner.helpText
+            )
+        }
+
         let support = hasMismatch ? rateSupport(for: input) : .unknown
         let statusDetail = sampleRateStatusDetail(
             for: input,
@@ -85,22 +95,43 @@ struct SampleRatePresenter {
             .joined(separator: ", ")
     }
 
+    private func errorBanner(for error: PlaybackError, outputName: String) -> SampleRateBannerPresentation {
+        func banner(_ title: String, _ detail: String, help: String? = nil) -> SampleRateBannerPresentation {
+            SampleRateBannerPresentation(
+                title: title,
+                detail: detail,
+                iconName: "exclamationmark.triangle.fill",
+                helpText: help ?? error.localizedDescription,
+                style: .error
+            )
+        }
+
+        switch error {
+        case .playbackStartFailed:
+            // AVAudioPlayer reports only whether play() succeeded.
+            let output = outputName.isEmpty ? "your audio output" : "“\(outputName)”"
+            return banner(
+                "Couldn’t Start Playback",
+                "Check your audio output, then press Play.",
+                help: "The file loaded. Check \(output) in System Settings → Sound. If audio also fails in other apps, try closing apps that use a lot of memory."
+            )
+        case .loadFailed(let reason):
+            let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            let message = detail.isEmpty ? "Check the file or folder and try again." : detail
+            return banner("Couldn’t Load Audio", message, help: message)
+        case .playbackInterrupted:
+            return banner("Playback Interrupted", "Press Play to try again.")
+        default:
+            return banner("Playback Error", error.localizedDescription)
+        }
+    }
+
     private func sampleRateBannerPresentation(
         for input: SampleRatePresentationInput,
         support: RateSupport,
         statusDetail: String,
         hasMismatch: Bool
     ) -> SampleRateBannerPresentation {
-        if let errorMessage = input.errorMessage {
-            return SampleRateBannerPresentation(
-                title: "Playback Error",
-                detail: nil,
-                iconName: "exclamationmark.triangle.fill",
-                helpText: errorMessage.isEmpty ? "Playback error" : errorMessage,
-                style: .error
-            )
-        }
-
         guard input.fileSampleRate > 0 else {
             return SampleRateBannerPresentation(
                 title: "No File Loaded",
