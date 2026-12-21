@@ -238,6 +238,98 @@ struct PlaybackRegressionTests {
         controller.send(.stop)
     }
 
+    // MARK: - Reaching the end by seeking
+
+    @Test("Seeking or skipping to the end while playing advances, then finishes the last track", arguments: [false, true])
+    func reachingEndWhilePlaying(skip: Bool) async throws {
+        let players = RecordingPlayerFactory()
+        let (controller, state) = try await openPlaylist(count: 2, players: players)
+        players.latestPlayer?.currentTime = 15
+        controller.send(skip ? .skipForward : .seek(to: 500))
+        await controller.waitForCurrentActivity()
+        #expect(state.activePlaylist?.currentIndex == 1)
+        #expect(state.isPlaying)
+        #expect(state.currentTime == 0)
+
+        let last = try #require(players.latestPlayer)
+        last.currentTime = 15
+        let stops = last.stopCallCount
+        controller.send(skip ? .skipForward : .seek(to: 500))
+        #expect(state.isFinished)
+        #expect(!state.isPlaying)
+        #expect(!state.sessionState.isSeeking)
+        #expect(state.currentTime == 20)
+        // AVAudioPlayer restarts some formats when it is moved to its end.
+        #expect(last.stopCallCount == stops + 1)
+    }
+
+    @Test("Seeking or skipping to the end while paused finishes without advancing", arguments: [false, true])
+    func reachingEndWhilePaused(skip: Bool) async throws {
+        let players = RecordingPlayerFactory()
+        let (controller, state) = try await openPlaylist(count: 2, players: players)
+        controller.send(.togglePlayPause)
+        players.latestPlayer?.currentTime = 15
+        // Repeating the command at the end must not advance either.
+        for _ in 1...2 {
+            controller.send(skip ? .skipForward : .seek(to: 500))
+            await controller.waitForCurrentActivity()
+            #expect(state.activePlaylist?.currentIndex == 0)
+            #expect(state.isFinished)
+            #expect(state.currentTime == 20)
+        }
+
+        controller.send(.togglePlayPause)
+        await controller.waitForCurrentActivity()
+        #expect(state.isPlaying)
+        #expect(state.activePlaylist?.currentIndex == 0)
+        #expect(players.lastPlayStartTime == 0)
+        #expect(state.currentTime == 0)
+        controller.send(.stop)
+    }
+
+    @Test("Seeking to the end during startup does not start the finished track")
+    func reachingEndDuringStartup() async throws {
+        let gate = PlaybackHardwareFetchGate()
+        let players = RecordingPlayerFactory()
+        let (controller, state) = makeController(players: players, fetchHardwareInfo: { await gate.fetch() })
+        controller.send(.loadFile(url: trackURL("only"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        controller.send(.stop)
+        let playCount = players.playCount
+        gate.armed = true
+        controller.send(.togglePlayPause)
+        try await waitUntil { gate.blocked }
+        let startup = Task.immediate { @MainActor in await controller.waitForCurrentActivity() }
+
+        controller.send(.seek(to: 500))
+        gate.release()
+        await startup.value
+
+        #expect(state.isFinished)
+        #expect(state.sessionState.activity == .idle)
+        #expect(players.playCount == playCount)
+    }
+
+    @Test("Seeking to the end during a load leaves the load running")
+    func reachingEndDuringLoad() async throws {
+        let gate = PlaybackHardwareFetchGate()
+        let (controller, state) = makeController(fetchHardwareInfo: { await gate.fetch() })
+        controller.send(.loadFile(url: trackURL("first"), importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        gate.armed = true
+        controller.send(.loadFile(url: trackURL("second"), importerDismissalDelay: .zero))
+        try await waitUntil { gate.blocked }
+
+        controller.send(.seek(to: 500))
+        #expect(state.isLoading)
+        gate.release()
+        await controller.waitForCurrentActivity()
+
+        #expect(state.currentFileName == "second.wav")
+        #expect(state.isPlaying)
+        controller.send(.stop)
+    }
+
     // MARK: - Unreadable playlist entries
 
     @Test("Advancing skips unreadable tracks in the direction of travel", arguments: [false, true])
@@ -317,12 +409,14 @@ struct PlaybackRegressionTests {
     private func openPlaylist(
         count: Int,
         broken: Set<Int> = [],
+        players: RecordingPlayerFactory = RecordingPlayerFactory(),
         tracker: RecordingPlaybackProgressTracker = RecordingPlaybackProgressTracker()
     ) async throws -> (PlaybackController, PlaybackStateStore) {
         let folder = try TemporaryFolder.make()
         defer { try? TemporaryFolder.remove(folder) }
         let (controller, state) = makeController(
             loader: PartlyUnreadableTrackLoader(broken: Set(broken.map { "\($0).wav" })),
+            players: players,
             scanner: DelayedFolderScanner(delay: 0, tracks: (1...count).map { folder.appending(path: "\($0).wav") }),
             tracker: tracker
         )
