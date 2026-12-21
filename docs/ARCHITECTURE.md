@@ -103,7 +103,7 @@ Dragging a window edge chooses a height for that window. Shorter playlists and s
 
 While `.playing`, `PlaybackLifetime` owns two tasks. The controller calls `stop()` on this owner when playback pauses, stops, finishes, fails or gives way to a load. Deallocation performs the same cleanup.
 
-- `progressTrackingTask` checks for cancellation after each event and calls back through a weak controller reference. The controller forwards 10 Hz progress updates to the reducer, handles failures and decides whether to advance on finish.
+- `progressTrackingTask` checks for cancellation after each event and calls back through a weak controller reference. The controller forwards 10 Hz progress updates to the reducer, handles failures and decides whether to advance on finish. A seek or skip that reaches the end takes the same finish path while playing or starting, because `AVAudioPlayer` restarts some formats when it is moved to its end. While paused, it marks the track finished without advancing.
 - `hardwareRefreshTask` polls `fetchHardwareInfo()` every five seconds without retaining the controller or lifetime across a suspended read. It checks for cancellation before dispatching `.hardwareInfoChanged`.
 
 `AudioHardwareMonitor` orders observer, polling and transition reads together. An older response returns the newest completed snapshot, including a disconnect. A cancelled read cannot replace it.

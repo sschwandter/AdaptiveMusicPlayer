@@ -95,11 +95,11 @@ final class PlaybackController {
         case .seekStarted:
             dispatch(.seekStarted)
         case .seek(let time):
-            seek(to: time)
+            seek { try engine.seek(to: time) }
         case .skipForward:
-            skipForward()
+            seek { try engine.skipForward(from: skipOrigin) }
         case .skipBackward:
-            skipBackward()
+            seek { try engine.skipBackward(from: skipOrigin) }
         case .navigatePlaylist(let next):
             _ = loadAdjacentTrack(next: next, trigger: .navigatePlaylist)
         case .selectPlaylistTrack(let index):
@@ -408,45 +408,42 @@ final class PlaybackController {
         dispatch(.playbackStopped(preservedAudioInfo: stoppedAudioInfo))
     }
 
-    private func seek(to time: Double) {
-        dispatch(.seekStarted)
-        do {
-            let newTime = try engine.seek(to: time)
-            dispatch(.seekFinished(newTime))
-        } catch let error as PlaybackError {
-            dispatch(.commandIgnored(error))
-        } catch {
-            assertionFailure("Unexpected error from engine.seek(to:): \(error)")
-        }
-    }
-
     // At natural completion the player may have rewound, but skip should
     // still start from the displayed end of the track.
     private var skipOrigin: Double {
         stateStore.isFinished ? stateStore.duration : engine.currentTime
     }
 
-    private func skipForward() {
+    private func seek(using move: () throws -> Double) {
         dispatch(.seekStarted)
         do {
-            let newTime = try engine.skipForward(from: skipOrigin)
-            dispatch(.seekFinished(newTime))
+            let newTime = try move()
+            // Some formats restart from 0:00 when the player is moved to its
+            // end, so finish the track here instead of waiting for a callback.
+            let duration = engine.currentAudioInfo?.duration ?? 0
+            if duration > 0, newTime >= duration, !stateStore.isLoading {
+                finishAfterSeekToEnd()
+            } else {
+                dispatch(.seekFinished(newTime))
+            }
         } catch let error as PlaybackError {
             dispatch(.commandIgnored(error))
         } catch {
-            assertionFailure("Unexpected error from engine.skipForward(from:): \(error)")
+            assertionFailure("Unexpected error while seeking: \(error)")
         }
     }
 
-    private func skipBackward() {
-        dispatch(.seekStarted)
-        do {
-            let newTime = try engine.skipBackward(from: skipOrigin)
-            dispatch(.seekFinished(newTime))
-        } catch let error as PlaybackError {
-            dispatch(.commandIgnored(error))
-        } catch {
-            assertionFailure("Unexpected error from engine.skipBackward(from:): \(error)")
+    private func finishAfterSeekToEnd() {
+        let shouldAdvance = hasActivePlaybackIntent
+        if stateStore.isStartingPlayback {
+            // A pending start must not play a track that is already over.
+            cancelActiveTransition()
+        }
+        _ = engine.stop()
+        if shouldAdvance {
+            handlePlaybackFinished()
+        } else {
+            dispatch(.playbackFinished(engine.currentAudioInfo))
         }
     }
 
