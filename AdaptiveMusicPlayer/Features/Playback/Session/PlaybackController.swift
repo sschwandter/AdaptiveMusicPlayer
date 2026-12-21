@@ -187,7 +187,8 @@ final class PlaybackController {
             source: .playlistTrack(nextPlaylist),
             initialPhase: .loadingTrack,
             importerDismissalDelay: .zero,
-            trigger: trigger
+            trigger: trigger,
+            fallbackStep: next ? 1 : -1
         )
         return true
     }
@@ -209,7 +210,8 @@ final class PlaybackController {
         source: TrackLoadSource,
         initialPhase: PlaybackLoadPhase,
         importerDismissalDelay: Duration,
-        trigger: PlaybackLoadTrigger
+        trigger: PlaybackLoadTrigger,
+        fallbackStep: Int? = nil
     ) {
         let autoplayOnSuccess = PlaybackPolicy.shouldAutoplay(
             for: trigger,
@@ -246,9 +248,20 @@ final class PlaybackController {
             case .file, .droppedItems: folderURL = nil
             }
 
-            // Try the remembered entry first, then the remaining tracks in playlist order.
+            // Imports try the remembered entry first, then the remaining tracks
+            // in playlist order. Advancing keeps its direction and never wraps.
+            // Opening one specific track has no fallback.
+            let fallbacks: [Int]
+            if let fallbackStep {
+                let end = fallbackStep > 0 ? playlist.trackCount : -1
+                fallbacks = Array(stride(from: playlist.currentIndex + fallbackStep, to: end, by: fallbackStep))
+            } else if source.requiresFolderScan {
+                fallbacks = (0..<playlist.trackCount).filter { $0 != playlist.currentIndex }
+            } else {
+                fallbacks = []
+            }
+            var remaining = fallbacks.makeIterator()
             var candidate = playlist
-            var remaining = (0..<playlist.trackCount).lazy.filter { $0 != playlist.currentIndex }.makeIterator()
             let info: AudioInfo
             while true {
                 try Task.checkCancellation()
@@ -271,10 +284,11 @@ final class PlaybackController {
                     throw CancellationError()
                 } catch {
                     try Task.checkCancellation()
-                    guard source.requiresFolderScan, playlist.trackCount > 1 else { throw error }
+                    guard !fallbacks.isEmpty else { throw error }
                     guard let nextIndex = remaining.next(),
                           let next = playlist.movingToTrack(at: nextIndex) else {
-                        throw PlaybackError.loadFailed("None of the \(playlist.trackCount) tracks could be opened.")
+                        let direction = fallbackStep.map { $0 > 0 ? "next " : "previous " } ?? ""
+                        throw PlaybackError.loadFailed("None of the \(direction)\(fallbacks.count + 1) tracks could be opened.")
                     }
                     candidate = next
                 }
