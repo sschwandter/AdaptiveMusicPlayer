@@ -97,6 +97,8 @@ Dragging a window edge chooses a height for that window. Shorter playlists and s
 
 **Failure & cancellation preservation:** Because `AVAudioPlayer` replacement and `activePlaylist` updates happen only at commit time, a cancelled or failed load leaves the previously installed track (stopped at `0:00`) and playlist intact without rollback logic (if no track was loaded yet, an error transitions `playback` to `.unavailable`). If autoplay startup fails or is cancelled *after* track commit, the newly committed track remains installed.
 
+**Unreadable tracks:** Folder and drop imports try the remaining tracks in playlist order. Auto-advance and Next/Previous try the following entries in their own direction and never wrap around. If none opens, the load fails with an error and the committed track stays installed. Selecting a row or opening a file loads only that track.
+
 ## Playback Lifetime Tasks & Hardware Updates
 
 While `.playing`, `PlaybackLifetime` owns two tasks. The controller calls `stop()` on this owner when playback pauses, stops, finishes, fails or gives way to a load. Deallocation performs the same cleanup.

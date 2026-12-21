@@ -238,10 +238,105 @@ struct PlaybackRegressionTests {
         controller.send(.stop)
     }
 
+    // MARK: - Unreadable playlist entries
+
+    @Test("Advancing skips unreadable tracks in the direction of travel", arguments: [false, true])
+    func advancingSkipsUnreadableTracks(naturalFinish: Bool) async throws {
+        let tracker = RecordingPlaybackProgressTracker()
+        let (controller, state) = try await openPlaylist(count: 4, broken: [2, 3], tracker: tracker)
+        if naturalFinish {
+            tracker.streamContinuation?.yield(.finished)
+            try await waitUntil { state.activePlaylist?.currentIndex == 3 && state.isPlaying }
+        } else {
+            controller.send(.navigatePlaylist(next: true))
+        }
+        await controller.waitForCurrentActivity()
+        #expect(state.currentFileName == "4.wav")
+        #expect(state.activePlaylist?.currentIndex == 3)
+        #expect(state.isPlaying)
+        #expect(!state.hasError)
+
+        controller.send(.navigatePlaylist(next: false))
+        await controller.waitForCurrentActivity()
+        #expect(state.activePlaylist?.currentIndex == 0)
+        #expect(state.isPlaying)
+        controller.send(.stop)
+    }
+
+    @Test("Advancing stops with an error instead of turning back", arguments: [false, true])
+    func advancingWithoutReadableTracks(next: Bool) async throws {
+        let (controller, state) = try await openPlaylist(count: 5, broken: next ? [4, 5] : [1, 2])
+        controller.send(.selectPlaylistTrack(index: 2))
+        await controller.waitForCurrentActivity()
+
+        controller.send(.navigatePlaylist(next: next))
+        await controller.waitForCurrentActivity()
+        #expect(state.activePlaylist?.currentIndex == 2)
+        #expect(state.currentFileName == "3.wav")
+        #expect(!state.isPlaying)
+        #expect(state.sessionState.activity == .idle)
+        #expect(state.errorMessage?.contains("None of the \(next ? "next" : "previous") 2 tracks") == true)
+    }
+
+    @Test("A single unreadable track keeps its own error", arguments: [false, true])
+    func singleUnreadableTrack(selected: Bool) async throws {
+        // A readable track follows only when the damaged one is selected.
+        let (controller, state) = try await openPlaylist(count: selected ? 3 : 2, broken: [2])
+        controller.send(selected ? .selectPlaylistTrack(index: 1) : .navigatePlaylist(next: true))
+        await controller.waitForCurrentActivity()
+        #expect(state.activePlaylist?.currentIndex == 0)
+        #expect(!state.isPlaying)
+        #expect(state.errorMessage?.contains("Unreadable 2.wav") == true)
+    }
+
+    @Test("Stop or another load ends the search for a readable track", arguments: [false, true])
+    func interruptedSearch(replace: Bool) async throws {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let loader = GatedFailureTrackLoader()
+        let (controller, state) = makeController(
+            loader: loader,
+            scanner: DelayedFolderScanner(delay: 0, tracks: ["1.wav", "broken.wav", "3.wav"].map { folder.appending(path: $0) })
+        )
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        controller.send(.navigatePlaylist(next: true))
+        await loader.waitUntilBlocked()
+        let search = Task.immediate { @MainActor in await controller.waitForCurrentActivity() }
+
+        controller.send(replace ? .loadFile(url: trackURL("other"), importerDismissalDelay: .zero) : .stop)
+        await loader.release()
+        await search.value
+
+        #expect(state.currentFileName == (replace ? "other.wav" : "1.wav"))
+        #expect(state.isPlaying == replace)
+        #expect(!state.hasError)
+        controller.send(.stop)
+    }
+
+    private func openPlaylist(
+        count: Int,
+        broken: Set<Int> = [],
+        tracker: RecordingPlaybackProgressTracker = RecordingPlaybackProgressTracker()
+    ) async throws -> (PlaybackController, PlaybackStateStore) {
+        let folder = try TemporaryFolder.make()
+        defer { try? TemporaryFolder.remove(folder) }
+        let (controller, state) = makeController(
+            loader: PartlyUnreadableTrackLoader(broken: Set(broken.map { "\($0).wav" })),
+            scanner: DelayedFolderScanner(delay: 0, tracks: (1...count).map { folder.appending(path: "\($0).wav") }),
+            tracker: tracker
+        )
+        controller.send(.loadFolder(url: folder, importerDismissalDelay: .zero))
+        await controller.waitForCurrentActivity()
+        try #require(state.isPlaying)
+        return (controller, state)
+    }
+
     private func makeController(
         loader: any AudioTrackLoading = StubTrackLoader(sampleRate: 44_100),
         players: RecordingPlayerFactory = RecordingPlayerFactory(),
         scanner: any AudioPlaylistFolderScanning = AudioPlaylistFolderScanner(),
+        tracker: RecordingPlaybackProgressTracker = RecordingPlaybackProgressTracker(),
         fetchHardwareInfo: @escaping @MainActor () async -> AudioDeviceInfo? = { defaultDeviceInfo }
     ) -> (PlaybackController, PlaybackStateStore) {
         let state = PlaybackStateStore()
@@ -256,7 +351,7 @@ struct PlaybackRegressionTests {
                 folderScanner: scanner,
                 trackLoader: loader
             ),
-            progressTracker: RecordingPlaybackProgressTracker(),
+            progressTracker: tracker,
             fetchHardwareInfo: fetchHardwareInfo
         )
         return (controller, state)
@@ -317,6 +412,17 @@ private actor GatedFailureTrackLoader: AudioTrackLoading {
     func release() {
         continuation?.resume()
         continuation = nil
+    }
+}
+
+private struct PartlyUnreadableTrackLoader: AudioTrackLoading {
+    let broken: Set<String>
+
+    func loadAudioData(from url: URL) async throws -> LoadedAudioData {
+        guard !broken.contains(url.lastPathComponent) else {
+            throw PlaybackError.loadFailed("Unreadable \(url.lastPathComponent)")
+        }
+        return regressionAudioData(url)
     }
 }
 
